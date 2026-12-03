@@ -199,7 +199,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     // Recent's close mode and its cards leaving (REC-07, REC-08, ANIM-12, ANIM-18, ADR 0025):
     private static final int RECENT_CLOSE = 104; // 1 while close mode is on
     private static final int RECENT_CLOSE_SCALE = 105; // every card's, in ten-thousandths
-    private static final int RECENT_CLOSE_PROGRESS = 106; // 0 to 10 000: Clear all's opacity
+    private static final int RECENT_CLOSE_PROGRESS = 106; // 0 to 10 000: into close mode
     private static final int RECENT_EDIT_OFFERED = 107; // 1 while screen readers can enter it
     private static final int RECENT_REMOVALS = 108; // changes when apps were removed
     private static final int RECENT_BADGES = 109; // the ✕ scale of each row, RecentList.ROWS
@@ -272,7 +272,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private static final int TICK_IN_MS = 181; // when one says something else, or -1
     // Applications' brief messages (APPS-14, ADR 0047):
     private static final int APPS_NOTICES = 182; // changes when there is a new one
-    private static final int FRAME_SIZE = 183;
+    private static final int RECENT_REMOVED_ALL = 183; // 1 when the last removal was Clear all
+    private static final int FRAME_SIZE = 184;
     /** The parts of MeeGone that fail on their own, as the Rust app's {@code Feature} numbers them. */
     private static final int FEATURE_APPLICATIONS = 0;
     private static final int FEATURE_EVENTS = 1;
@@ -436,6 +437,9 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     /** Edit mode's Sort A–Z, beside Done (APPS-14). */
     private final TextView sort;
     private final TextView done;
+    /** Close mode's Clear all, at the foot of Recent (REC-07, REC-08, ADR 0045). */
+    private final PillBar closePills;
+    private final TextView clearAll;
     /** How far the pills, the banner and the indicator stay above the safe area's bottom. */
     private final int footMargin;
     /** How far a brief message stays above the safe area's bottom. */
@@ -740,11 +744,6 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             }
 
             @Override
-            public void clearAll() {
-                clearRecent();
-            }
-
-            @Override
             public boolean editRequested() {
                 // A long-press on a card, without a finger (A11Y-05).
                 nativeRecentEditRequested();
@@ -755,6 +754,10 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         editPills = new PillBar(context);
         done = editPills.add(R.string.edit_done, apps::done);
         sort = editPills.add(R.string.sort_a_to_z, this::confirmSort);
+        closePills = new PillBar(context);
+        clearAll = closePills.add(R.string.recent_clear_all, this::clearRecent);
+        clearAll.setContentDescription(
+                getResources().getString(R.string.recent_clear_all_description));
         // Restart MeeGone, on any card that says a part stopped working (ADR 0043).
         Runnable restart = () -> Restart.now((Activity) getContext());
         applicationsStopped = new StoppedCard(context, R.string.stopped_applications, restart);
@@ -810,15 +813,23 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 page.addView(scroll, new LayoutParams(
                         LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
             } else {
-                // Recent's title, then its cards, scrolling together (ADR 0023).
+                // Recent's title, then its cards, scrolling together (ADR 0023). The last row
+                // scrolls clear of close mode's Clear all.
                 ScrollView scroll = new Scroll(context);
                 scroll.setVerticalScrollBarEnabled(false);
                 scroll.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
+                scroll.setPadding(0, 0, 0, A11y.targetPx(scroll) + footMargin);
+                scroll.setClipToPadding(false);
                 scroll.addView(recentList, new LayoutParams(
                         LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
                 scrolls.add(scroll);
                 page.addView(scroll, new LayoutParams(
                         LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+                // Close mode's Clear all, over the cards at the foot (REC-07).
+                LayoutParams closeParams = new LayoutParams(LayoutParams.MATCH_PARENT,
+                        LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                closeParams.bottomMargin = footMargin;
+                page.addView(closePills, closeParams);
                 // In place of Recent's title and cards while Recent doesn't work.
                 LayoutParams stoppedParams = new LayoutParams(
                         LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP);
@@ -1861,6 +1872,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             settingsHeader.colour(palette);
             menu.colour(palette);
             editPills.colour(palette);
+            closePills.colour(palette);
             toastView.colour(palette);
             for (ScrollView scroll : scrolls) {
                 Themed.scrolling(scroll, dim);
@@ -2165,6 +2177,14 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             // Nor are they a keyboard's stops there (A11Y-06).
             pill.setFocusable(on && !covered);
         }
+        // Close mode's Clear all, the same way (REC-07, REC-08).
+        boolean closing = frame[RECENT_CLOSE] != 0;
+        closePills.present(frame[CLOSE_PILLS_IN], shown(CLOSE_PILLS_IN), frame[RISE]);
+        clearAll.setEnabled(closing);
+        clearAll.setImportantForAccessibility(closing
+                ? IMPORTANT_FOR_ACCESSIBILITY_YES
+                : IMPORTANT_FOR_ACCESSIBILITY_NO);
+        clearAll.setFocusable(closing);
         if (!on && sortDialog != null) {
             // Edit mode ended: there is nothing left to sort from.
             AlertDialog dialog = sortDialog;
@@ -2275,6 +2295,10 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         if (editPills.getVisibility() == VISIBLE) {
             lifted = Math.max(lifted, editPills.getHeight() * Layer.opacity(frame[EDIT_PILLS_IN]));
         }
+        if (closePills.getVisibility() == VISIBLE) {
+            lifted = Math.max(lifted,
+                    closePills.getHeight() * Layer.opacity(frame[CLOSE_PILLS_IN]));
+        }
         if (bannerLayer.getVisibility() == VISIBLE) {
             lifted = Math.max(lifted, bannerLayer.getHeight() * Layer.opacity(frame[BANNER_IN]));
         }
@@ -2315,7 +2339,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private void applyEventsList() {
         int mode = frame[EVENTS_LIST];
         eventsList.show(mode);
-        eventsList.colour(foreground, dim, surface, frame[ACCENT], frame[DIVIDER]);
+        eventsList.colour(palette);
         long revision = frame[EVENTS_LIST_REVISION] & 0xFFFF_FFFFL;
         if (mode != EventsList.NOTHING && revision != eventsListShown) {
             eventsListShown = revision;
@@ -2650,12 +2674,13 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             recentList.fill(nativeRecentCards());
         }
         recentList.progress(frame[RECENT_REFLOW_PROGRESS]);
-        recentList.close(frame[RECENT_CLOSE] != 0, frame[RECENT_CLOSE_SCALE],
-                frame[RECENT_CLOSE_PROGRESS], frame, RECENT_BADGES);
+        recentList.close(frame[RECENT_CLOSE] != 0, frame[RECENT_CLOSE_SCALE], frame,
+                RECENT_BADGES);
         recentList.leave(frame, RECENT_LEAVE, frame[RECENT_LEAVE_SCALE] / 10_000f);
         if (frame[RECENT_REMOVALS] != removalsShown) {
             if (removalsShown >= 0) {
-                confirmRemoval(recentList.left());
+                confirmRemoval(frame[RECENT_REMOVED_ALL] != 0 ? null : recentList.left(),
+                        frame[RECENT_REMOVED_ALL] != 0);
             }
             removalsShown = frame[RECENT_REMOVALS];
         }
@@ -2663,19 +2688,23 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
 
     /**
      * Says apps were removed from Recent, never that they were closed (REC-01, REC-08): briefly,
-     * "Removed from Recent", replacing a confirmation still showing so quick removals don't
-     * queue. With a screen reader, the status says it instead, with the app's name when one went:
-     * "Mail removed from Recent" (A11Y-08). It would read the brief message too.
+     * "Removed from Recent", or after Clear all "Recent cleared. No app was stopped.", replacing
+     * a confirmation still showing so quick removals don't queue. With a screen reader, the
+     * status says it instead, with the app's name when one went: "Mail removed from Recent"
+     * (A11Y-08). It would read the brief message too.
      */
-    private void confirmRemoval(String label) {
+    private void confirmRemoval(String label, boolean all) {
+        String said = all
+                ? getResources().getString(R.string.recent_cleared)
+                : getResources().getString(R.string.recent_removed);
         AccessibilityManager access = getContext().getSystemService(AccessibilityManager.class);
         if (access != null && access.isTouchExplorationEnabled()) {
             announce(label != null
                     ? getResources().getString(R.string.recent_removed_app, label)
-                    : getResources().getString(R.string.recent_removed));
+                    : said);
             return;
         }
-        toastView.show(getResources().getString(R.string.recent_removed));
+        toastView.show(said);
     }
 
     /**

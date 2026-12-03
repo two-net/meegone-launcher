@@ -6,9 +6,10 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Outline;
+import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -18,7 +19,9 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.ViewParent;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -77,7 +80,6 @@ final class RecentList extends LinearLayout {
     private static final int UNAVAILABLE = 2;
     /** Body text (SRS 5.2). */
     private static final float BODY_SP = 15f;
-    private static final int MEDIUM = 500;
     /** Icon labels: 12–13 sp (SRS 5.2). */
     private static final float LABEL_SP = 13f;
     private static final float AGE_SP = 12f;
@@ -91,16 +93,22 @@ final class RecentList extends LinearLayout {
     private static final float ROW_GAP_DP = 16f;
     /** The label sits this far below its card, as below an icon (SRS 5.2). */
     private static final float LABEL_GAP_DP = 4f;
-    /** The icon: as in the grid, at most half the card's width. */
-    private static final float ICON_DP = 56f;
+    /** The icon: 46 dp, at most half the card's width, in its ring (ADR 0045). */
+    private static final float ICON_DP = 46f;
     private static final float ICON_SHARE = 0.5f;
     /** A card's height over its width follows the window's, within these. */
     private static final float MIN_RATIO = 0.6f;
     private static final float MAX_RATIO = 2.2f;
     /** A phone's, until the window's size is known. */
     private static final float PHONE_RATIO = 2400f / 1080f;
-    /** The ✕'s centre is this far inside the plate's top-start corner, so it stays on the plate. */
-    private static final float BADGE_INSET_DP = 16f;
+    /**
+     * The ✕'s centre is this far inside the plate's top-start corner, so most of it sits outside
+     * the plate, over its corner (ADR 0045).
+     */
+    private static final float BADGE_INSET_DP = 4f;
+    /** The plate's shadow, and the icon's over it. */
+    private static final float PLATE_ELEVATION_DP = 1.5f;
+    private static final float ICON_ELEVATION_DP = 6f;
     /**
      * An unavailable app's icon, greyed and at half opacity as in the grid; its plate and label
      * are in the secondary text colour, which keeps their contrast (APPS-09, A11Y-03).
@@ -131,9 +139,6 @@ final class RecentList extends LinearLayout {
          */
         void badgeTapped(int index);
 
-        /** In close mode, Clear all was tapped (REC-08). */
-        void clearAll();
-
         /**
          * A card's long-press came without a finger, from a screen reader, a switch or a key:
          * close mode starts, as the gesture starts it (REC-07, A11Y-05). Returns whether it
@@ -146,8 +151,6 @@ final class RecentList extends LinearLayout {
     private final Listener listener;
     private final float density;
     private final SectionHeader title;
-    /** At the end of the title in close mode: removes every card (REC-07, REC-08). */
-    private final TextView clearAll;
     private final AccessCard explainer;
     private final TextView empty;
     private final Grid grid;
@@ -198,34 +201,14 @@ final class RecentList extends LinearLayout {
         setClipToPadding(false);
         setClipChildren(false);
 
-        // REC-01: the view's name, also a heading for screen readers, with Clear all at its end
-        // in close mode (REC-07).
+        // REC-01: the view's name, also a heading for screen readers. Close mode's Clear all is
+        // a pill at the foot of the view (REC-07, ADR 0045).
         title = new SectionHeader(context, R.string.view_recent);
-        clearAll = new TextView(context);
-        clearAll.setText(R.string.recent_clear_all);
-        clearAll.setContentDescription(
-                getResources().getString(R.string.recent_clear_all_description));
-        clearAll.setTextSize(TypedValue.COMPLEX_UNIT_SP, BODY_SP);
-        clearAll.setTypeface(Typeface.create(Typeface.DEFAULT, MEDIUM, false));
-        clearAll.setGravity(Gravity.CENTER);
-        clearAll.setMinHeight(dp(A11y.TARGET_DP));
-        clearAll.setMinWidth(dp(A11y.TARGET_DP));
-        clearAll.setPadding(dp(GAP_DP), 0, dp(GAP_DP), 0);
-        clearAll.setOnClickListener(view -> {
-            if (closing) {
-                listener.clearAll();
-            }
-        });
-        clearAll.setVisibility(GONE);
-        LayoutParams clearParams =
-                new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        clearParams.setMarginStart(dp(4));
-        title.addView(clearAll, clearParams);
         addView(title, matchWidth());
 
         // REC-02, ONB-02: one plain sentence, and a button to the system's screen.
-        explainer = new AccessCard(context, R.string.recent_access_explainer,
-                R.string.recent_access_allow, listener::allow);
+        explainer = new AccessCard(context, R.drawable.glyph_clock, R.string.recent_access_title,
+                R.string.recent_access_explainer, R.string.recent_access_allow, listener::allow);
         addView(explainer, matchWidth());
 
         // REC-10: a calm line, where the cards would be.
@@ -351,24 +334,16 @@ final class RecentList extends LinearLayout {
     }
 
     /**
-     * Close mode as the frame says (REC-07, ANIM-12): whether it is on, every card's scale, how
-     * far into it the cards are, which Clear all fades with, and the ✕ scale of each row, from
-     * {@code frame[badgesAt]}. All in ten-thousandths.
+     * Close mode as the frame says (REC-07, ANIM-12): whether it is on, every card's scale and
+     * the ✕ scale of each row, from {@code frame[badgesAt]}, in ten-thousandths.
      */
-    void close(boolean on, int scale, int into, int[] frame, int badgesAt) {
+    void close(boolean on, int scale, int[] frame, int badgesAt) {
         closing = on;
         closeScale = scale / 10_000f;
         for (int i = 0; i < shown.size(); i++) {
             int row = Math.min(i / columns, ROWS - 1);
             shown.get(i).close(on, closeScale, frame[badgesAt + row] / 10_000f);
         }
-        float alpha = Math.max(0f, Math.min(1f, into / 10_000f));
-        clearAll.setAlpha(alpha);
-        clearAll.setVisibility(alpha > 0f && mode == CARDS ? VISIBLE : GONE);
-        clearAll.setEnabled(on);
-        clearAll.setImportantForAccessibility(on
-                ? IMPORTANT_FOR_ACCESSIBILITY_YES
-                : IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
     /**
@@ -530,9 +505,7 @@ final class RecentList extends LinearLayout {
         this.accent = accent;
         this.divider = divider;
         title.colour(dim, divider);
-        clearAll.setTextColor(accent);
-        clearAll.setBackground(SettingsRows.ripple(foreground));
-        explainer.colour(foreground, surface, accent);
+        explainer.colour(palette);
         empty.setTextColor(dim);
         for (Card card : shown) {
             card.colour(foreground, palette);
@@ -581,6 +554,9 @@ final class RecentList extends LinearLayout {
     private final class Grid extends ViewGroup {
         Grid(Context context) {
             super(context);
+            // A card's ✕ sits over its plate's corner, past the card.
+            setClipChildren(false);
+            setClipToPadding(false);
         }
 
         @Override
@@ -711,6 +687,11 @@ final class RecentList extends LinearLayout {
         private float badgeScale;
         /** A finger went down on the ✕ and hasn't left it. */
         private boolean badgeDown;
+        /** In close mode, a finger went down off the ✕ and hasn't moved past the touch slop. */
+        private boolean tapDown;
+        private float downX;
+        private float downY;
+        private final int touchSlop;
         /** The row of the cards read before that it left from, or -1 while it shows. */
         int row = -1;
 
@@ -723,6 +704,7 @@ final class RecentList extends LinearLayout {
             setClipChildren(false);
             badge = new Badge(density);
             badgeInsetPx = dp(BADGE_INSET_DP);
+            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
 
             body = new Body(context);
             body.setOrientation(VERTICAL);
@@ -735,8 +717,8 @@ final class RecentList extends LinearLayout {
             plate.setBackground(fill);
             plate.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             image = new IconView(context);
-            plate.addView(image, new FrameLayout.LayoutParams(
-                    dp(ICON_DP), dp(ICON_DP), Gravity.CENTER));
+            int ringed = dp(ICON_DP) + 2 * image.ringPx;
+            plate.addView(image, new FrameLayout.LayoutParams(ringed, ringed, Gravity.CENTER));
             body.addView(plate, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0));
 
             label = text(context, LABEL_SP);
@@ -765,12 +747,14 @@ final class RecentList extends LinearLayout {
                     (LinearLayout.LayoutParams) plate.getLayoutParams();
             FrameLayout.LayoutParams iconParams =
                     (FrameLayout.LayoutParams) image.getLayoutParams();
-            if (plateParams.height == plateHeight && iconParams.width == iconSize) {
+            if (plateParams.height == plateHeight
+                    && iconParams.width == iconSize + 2 * image.ringPx) {
                 return;
             }
             plateParams.height = plateHeight;
-            iconParams.width = iconSize;
-            iconParams.height = iconSize;
+            // The icon in its ring.
+            iconParams.width = iconSize + 2 * image.ringPx;
+            iconParams.height = iconSize + 2 * image.ringPx;
             // Measured again at the next measure, even with the same measure specs: the grid
             // measures the first card with no plate to find its caption's height first, and the
             // card must not keep that height, which would leave its plate outside its touch
@@ -821,8 +805,11 @@ final class RecentList extends LinearLayout {
             this.foreground = foreground;
             this.dim = palette.dim;
             age.setTextColor(palette.dim);
-            // Ringed in the page's colour, under the card's corner.
+            // Ringed in the page's colour, over the plate's corner.
             badge.colour(palette, palette.background);
+            image.colour(palette.iconRing);
+            palette.lift(plate, PLATE_ELEVATION_DP);
+            palette.lift(image, ICON_ELEVATION_DP);
             // The card's press shows on its plate, which takes it and its hotspot as a child.
             plate.setForeground(new RippleDrawable(SettingsRows.pressed(foreground), null, mask));
             paint();
@@ -840,6 +827,7 @@ final class RecentList extends LinearLayout {
             if (on != closing) {
                 closing = on;
                 badgeDown = false;
+                tapDown = false;
                 // The long-press that started it leaves no press showing on the plate.
                 cancelPendingInputEvents();
                 setPressed(false);
@@ -858,6 +846,7 @@ final class RecentList extends LinearLayout {
             this.row = Math.max(0, row);
             closing = false;
             badgeDown = false;
+            tapDown = false;
             setClickable(false);
             setFocusable(false);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -904,8 +893,10 @@ final class RecentList extends LinearLayout {
             }
         }
 
-        // In close mode only the ✕ acts on a card: a tap on it removes the card from Recent
-        // (REC-08), and any other tap does nothing (REC-07). The long-press is still HomeViews'.
+        // In close mode a tap on the ✕ removes the card from Recent (REC-08), and a tap anywhere
+        // else on the card leaves close mode, as a tap on empty space does (REC-07, ADR 0045):
+        // the Rust app takes the tap as the card's, and in close mode opens nothing. The
+        // long-press is still HomeViews'.
         @Override
         public boolean onTouchEvent(MotionEvent event) {
             if (!closing) {
@@ -919,21 +910,30 @@ final class RecentList extends LinearLayout {
                     // The ✕ takes a tap as soon as close mode is on, whether or not its row has
                     // popped in yet: no animation blocks input (ANIM-03).
                     badgeDown = onBadge(x, y);
+                    tapDown = !badgeDown;
+                    downX = x;
+                    downY = y;
                     break;
                 case MotionEvent.ACTION_MOVE:
                     badgeDown &= onBadge(x, y);
+                    tapDown &= Math.hypot(x - downX, y - downY) <= touchSlop;
                     break;
                 case MotionEvent.ACTION_UP:
+                    int index = shown.indexOf(this);
                     if (badgeDown && onBadge(x, y)) {
-                        int index = shown.indexOf(this);
                         if (index >= 0) {
                             listener.badgeTapped(index);
                         }
+                    } else if (tapDown && index >= 0 && event.getEventTime() - event.getDownTime()
+                            < ViewConfiguration.getLongPressTimeout()) {
+                        listener.tapped(index, new Rect());
                     }
                     badgeDown = false;
+                    tapDown = false;
                     break;
                 default:
                     badgeDown = false;
+                    tapDown = false;
             }
             return true;
         }
@@ -996,18 +996,44 @@ final class RecentList extends LinearLayout {
     }
 
     /**
-     * An app's icon at this view's size. {@link AppIcons} gives every view the same drawable, and
-     * the grid's cells set its bounds and filter as they draw it, so this sets them at each draw
-     * too, as {@link AppCell} does: an {@code ImageView} would draw it where a cell last put it.
-     * An unavailable app's icon is greyed (APPS-09).
+     * An app's icon in a ring (ADR 0045): a rounded tile in the tokens' icon ring, 2.5 dp past
+     * the icon on every side, which shows alone as a placeholder until the icon is read.
+     * {@link AppIcons} gives every view the same drawable, and the grid's cells set its bounds
+     * and filter as they draw it, so this sets them at each draw too, as {@link AppCell} does: an
+     * {@code ImageView} would draw it where a cell last put it. An unavailable app's icon is
+     * greyed (APPS-09).
      */
     private static final class IconView extends View {
+        private static final float RING_DP = 2.5f;
+        /** The tile's corners, as a share of its side: 11 dp on a 46 dp icon. */
+        private static final float CORNER_SHARE = 11f / 46f;
+        /** How far the ring reaches past the icon on each side, in px. */
+        final int ringPx;
+        private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF tile = new RectF();
         private Drawable icon;
         private boolean greyed;
 
         IconView(Context context) {
             super(context);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            ringPx = Math.round(RING_DP * getResources().getDisplayMetrics().density);
+            // The shadow follows the tile.
+            setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(),
+                            view.getWidth() * CORNER_SHARE);
+                }
+            });
+        }
+
+        /** The ring's colour, the tokens' icon ring. */
+        void colour(int ringColour) {
+            if (ring.getColor() != ringColour) {
+                ring.setColor(ringColour);
+                invalidate();
+            }
         }
 
         void show(Drawable icon, boolean greyed) {
@@ -1020,10 +1046,13 @@ final class RecentList extends LinearLayout {
 
         @Override
         protected void onDraw(Canvas canvas) {
+            float corner = getWidth() * CORNER_SHARE;
+            tile.set(0, 0, getWidth(), getHeight());
+            canvas.drawRoundRect(tile, corner, corner, ring);
             if (icon == null) {
                 return;
             }
-            icon.setBounds(0, 0, getWidth(), getHeight());
+            icon.setBounds(ringPx, ringPx, getWidth() - ringPx, getHeight() - ringPx);
             icon.setColorFilter(greyed ? GREYED : null);
             icon.draw(canvas);
         }

@@ -92,6 +92,9 @@ pub struct RecentState {
     /// Changes each time apps are removed from Recent, by a ✕ or Clear all, so the host confirms
     /// it: "Removed from Recent" (REC-08, A11Y-08).
     pub removals: u32,
+    /// The last removal was Clear all, so its message says Recent was cleared and that no app
+    /// was stopped (REC-01, REC-08).
+    pub cleared: bool,
     /// More cards or bigger ones, as last chosen by a pinch or from a screen reader (REC-05).
     pub density: RecentDensity,
     /// How far back the cards go, as chosen in Settings (REC-11).
@@ -129,7 +132,8 @@ pub enum RecentIntent {
     /// The user tapped Allow on the explainer card (REC-02).
     OpenAccessSettings,
     /// The user tapped a card: the app comes to the front, resumed if the system kept it, and
-    /// its window grows from `from`, the card (REC-06, ANIM-08). In close mode it does nothing.
+    /// its window grows from `from`, the card (REC-06, ANIM-08). In close mode it leaves close
+    /// mode instead, as a tap on empty space does (REC-07, ADR 0045).
     Launch { app: AppId, from: Option<Rect> },
     /// A long-press on the grid, or a screen reader, enters close mode while there are cards
     /// (REC-07, A11Y-05).
@@ -362,7 +366,7 @@ impl RecentHolder {
     /// Saves `apps` as removed from Recent now, in one write, forgetting removals that can no
     /// longer hide anything (PRIV-03). Their cards go, and close mode ends with the last one.
     /// A failed save keeps the cards and says why (ARCH-09).
-    fn remove(&mut self, apps: &[AppId]) {
+    fn remove(&mut self, apps: &[AppId], all: bool) {
         if apps.is_empty() {
             return;
         }
@@ -377,6 +381,7 @@ impl RecentHolder {
                 self.state.cards.retain(|card| !apps.contains(&card.app.id));
                 self.state.close_mode &= self.state.shows_cards();
                 self.state.removals = self.state.removals.wrapping_add(1);
+                self.state.cleared = all;
                 self.state.problem = None;
             }
             Err(error) => self.state.problem = Some(error.problem()),
@@ -407,7 +412,7 @@ impl StateHolder for RecentHolder {
                     .err()
                     .map(|error| error.problem());
             }
-            RecentIntent::Launch { .. } if self.state.close_mode => {}
+            RecentIntent::Launch { .. } if self.state.close_mode => self.state.close_mode = false,
             RecentIntent::Launch { app, from } => {
                 self.state.problem = self
                     .apps
@@ -419,12 +424,12 @@ impl StateHolder for RecentHolder {
             RecentIntent::ExitCloseMode => self.state.close_mode = false,
             RecentIntent::Remove(app) => {
                 if self.state.cards.iter().any(|card| card.app.id == app) {
-                    self.remove(&[app]);
+                    self.remove(&[app], false);
                 }
             }
             RecentIntent::ClearAll => {
                 let apps: Vec<AppId> = self.state.cards.iter().map(|c| c.app.id.clone()).collect();
-                self.remove(&apps);
+                self.remove(&apps, true);
             }
             RecentIntent::Layout { width_dp } => {
                 self.state.width_dp = if width_dp.is_finite() {
@@ -1104,8 +1109,8 @@ mod tests {
     }
 
     #[test]
-    fn a_card_tapped_in_close_mode_opens_nothing() {
-        // REC-07, as in edit mode (ADR 0014).
+    fn a_card_tapped_in_close_mode_opens_nothing_and_leaves_close_mode() {
+        // REC-07, ADR 0045: as a tap on empty space does.
         let (fakes, _, mut holder) = setup(vec![used("mail", 1)]);
         holder.handle(RecentIntent::Refresh);
         holder.handle(RecentIntent::EnterCloseMode);
@@ -1116,6 +1121,7 @@ mod tests {
         });
 
         assert!(fakes.apps.launched.lock().unwrap().is_empty());
+        assert!(!holder.state().close_mode);
     }
 
     #[test]
@@ -1129,6 +1135,7 @@ mod tests {
         assert_eq!(packages(&holder), ["mail"]);
         assert!(holder.state().close_mode);
         assert_eq!(holder.state().removals, 1);
+        assert!(!holder.state().cleared);
         assert_eq!(
             settings.get().removed_from_recent.get(&app_id("maps")),
             Some(&NOW)
@@ -1164,6 +1171,8 @@ mod tests {
         assert!(holder.state().cards.is_empty());
         assert!(!holder.state().close_mode);
         assert_eq!(holder.state().removals, 1);
+        // Its message says Recent was cleared, and that no app was stopped.
+        assert!(holder.state().cleared);
         assert_eq!(
             *fakes.storage.writes.lock().unwrap(),
             [meegone_core_data::StoredFile::Settings]

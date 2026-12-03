@@ -4185,6 +4185,26 @@ fn rec04_a_card_is_filled_with_its_apps_accent_and_says_when_it_was_used() {
 }
 
 #[test]
+fn rec04_ages_tick_while_recent_shows() {
+    // REC-04, ADR 0046: the age moves on with the clock, at the minute it changes, without
+    // reading the uses again.
+    let fakes = Fakes::after_setup();
+    let mut launcher = mail_in_recent(&fakes, &icon_of(0x1877F2));
+    assert_eq!(recent_cards(&mut launcher).1[0].1, Age::Minutes(1));
+    let due = launcher.frame().tick_in_ms.expect("a shown age ticks");
+    assert_eq!(due, 60_000);
+
+    *fakes.usage.uses.lock().unwrap() = vec![];
+    *fakes.system.now_ms.lock().unwrap() += due;
+    launcher.dispatch(ShellIntent::Tick);
+
+    assert_eq!(
+        recent_cards(&mut launcher).1,
+        [("Mail".to_owned(), Age::Minutes(2))]
+    );
+}
+
+#[test]
 fn rec09_recent_refreshes_when_it_becomes_visible() {
     // Issue #22: REC-09. Nothing polls: the cards change only when Recent comes into view.
     let fakes = Fakes::after_setup();
@@ -4568,12 +4588,13 @@ fn rec07_a_tap_on_empty_space_back_home_or_another_view_leaves_close_mode() {
     assert!(!launcher.shell().recent().state().close_mode);
     assert_eq!(*fakes.system.haptic_ticks.lock().unwrap(), 4);
 
-    // A card tapped in close mode opens nothing.
+    // A card tapped in close mode opens nothing, and leaves close mode as empty space does
+    // (ADR 0045).
     swipe(&mut launcher, &mut clock, 900.0, 300.0, 400, 100);
     long_press(&mut launcher, &mut clock, 540.0, 1200.0);
     let revision = recent_frame(&mut launcher).revision;
     assert!(launcher.view().recent().card_tapped(revision, 0, CARD));
-    launcher.frame();
+    assert!(!close_on(&mut launcher));
     assert!(fakes.apps.launched.lock().unwrap().is_empty());
 }
 
@@ -4615,6 +4636,28 @@ fn rec08_a_badge_removes_its_card_and_the_others_close_the_gap() {
         labels(&cards),
         ["mail", "music", "camera", "clock", "notes"]
     );
+}
+
+#[test]
+fn rec08_clear_all_reports_all() {
+    // REC-01, REC-08, ADR 0045: after Clear all the message says Recent was cleared and that no
+    // app was stopped; after a ✕, only that the card was removed.
+    let fakes = Fakes::after_setup();
+    let (mut launcher, mut clock) = six_on_recent(&fakes);
+    long_press(&mut launcher, &mut clock, 540.0, 1200.0);
+    let recent = recent_frame(&mut launcher);
+    assert!(launcher.view().recent().badge_tapped(recent.revision, 0));
+    let recent = recent_frame(&mut launcher);
+    assert_eq!(recent.removals, 1);
+    assert!(!recent.removed_all);
+
+    launcher.view().recent().clear_all_tapped();
+
+    let recent = recent_frame(&mut launcher);
+    assert_eq!(recent.removals, 2);
+    assert!(recent.removed_all);
+    assert!(!recent.close.on);
+    assert!(launcher.view().recent().cards().is_empty());
 }
 
 #[test]

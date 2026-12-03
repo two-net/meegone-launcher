@@ -213,7 +213,10 @@
          is read and why (EVT-03, ONB-02), and the button that opens the system's
          notification-access screen. -->
     <string name="events_access_explainer">MeeGone reads your notifications only to list them here, and they never leave this phone.</string>
-    <string name="events_access_allow">Allow</string>
+    <string name="events_access_allow">Allow notification access</string>
+    <!-- The heading of Events' card while MeeGone has no notification access (EVT-03,
+         ADR 0045). -->
+    <string name="events_access_title">See your notifications here</string>
     <!-- The heading over Events' notifications, drawn in capitals (EVT-04, SRS 5.2). -->
     <string name="events_notifications">Notifications</string>
     <!-- Events with nothing to show (EVT-11). -->
@@ -349,7 +352,9 @@
          read and why (REC-02, ONB-02), and the button that opens the system's usage-access
          screen. -->
     <string name="recent_access_explainer">MeeGone reads which apps you used recently only to show them here, and that never leaves this phone.</string>
-    <string name="recent_access_allow">Allow</string>
+    <string name="recent_access_allow">Allow usage access</string>
+    <!-- The heading of Recent's card while MeeGone has no usage access (REC-02, ADR 0045). -->
+    <string name="recent_access_title">See your recent apps here</string>
     <!-- Recent with usage access and no app used lately (REC-10). -->
     <string name="recent_empty">No recent apps</string>
     <!-- How long ago an app was last used, below its label on its Recent card (REC-04), or a
@@ -396,9 +401,12 @@
          apps are closed (REC-01, REC-08). -->
     <string name="recent_clear_all">Clear all</string>
     <string name="recent_clear_all_description">Remove all apps from Recent</string>
-    <!-- Shown briefly once cards are removed from Recent by their ✕ or Clear all (REC-08). The
-         apps keep running. -->
+    <!-- Shown briefly once cards are removed from Recent by their ✕ (REC-08). The apps keep
+         running. -->
     <string name="recent_removed">Removed from Recent</string>
+    <!-- Shown briefly, and read by screen readers, once Clear all has removed every card from
+         Recent (REC-01, REC-08). It must say that no app was stopped: they keep running. -->
+    <string name="recent_cleared">Recent cleared. No app was stopped.</string>
     <!-- Read by screen readers once one card is removed from Recent (A11Y-08). %1$s is the
          app's name. -->
     <string name="recent_removed_app">%1$s removed from Recent</string>

@@ -108,8 +108,8 @@ final class EventsList extends LinearLayout {
         setPadding(margin, dp(GAP_DP), margin, dp(MARGIN_DP));
 
         // EVT-03, ONB-02: one plain sentence, and a button to the system's screen.
-        explainer = new AccessCard(context, R.string.events_access_explainer,
-                R.string.events_access_allow, listener::allow);
+        explainer = new AccessCard(context, R.drawable.glyph_bell, R.string.events_access_title,
+                R.string.events_access_explainer, R.string.events_access_allow, listener::allow);
         addView(explainer, matchWidth());
 
         // The section header, with a hairline towards the end and Clear there (SRS 5.2, EVT-07).
@@ -304,7 +304,16 @@ final class EventsList extends LinearLayout {
     }
 
     /** The theme's colours (THEME-03). */
-    void colour(int foreground, int dim, int surface, int accent, int divider) {
+    void colour(Palette palette) {
+        if (palette == null) {
+            return;
+        }
+        explainer.colour(palette);
+        int foreground = palette.foreground;
+        int dim = palette.dim;
+        int surface = palette.surface;
+        int accent = palette.accent;
+        int divider = palette.divider;
         if (foreground == this.foreground && dim == this.dim && surface == this.surface
                 && accent == this.accent && divider == this.divider) {
             return;
@@ -318,7 +327,6 @@ final class EventsList extends LinearLayout {
     }
 
     private void paint() {
-        explainer.colour(foreground, surface, accent);
         section.colour(dim, divider);
         clear.setTextColor(accent);
         clear.setBackground(SettingsRows.ripple(foreground));

@@ -119,6 +119,9 @@ pub struct RecentFrame {
     /// Changes each time apps are removed from Recent, so the host confirms it (REC-08,
     /// A11Y-08).
     pub removals: u32,
+    /// The last removal was Clear all: the host says Recent was cleared, and that no app was
+    /// stopped (REC-01, REC-08).
+    pub removed_all: bool,
     /// How far the cards that left each row of the cards the host last read have gone, in
     /// ten-thousandths: they shrink and fade as it grows. 10 000 for a row no card left
     /// (ANIM-18).
@@ -840,6 +843,7 @@ impl ShellView {
                     },
                     close_offered: state.close_offered,
                     removals: recent_store.state().removals,
+                    removed_all: recent_store.state().cleared,
                     leave: state.recent_change.leave.map(ten_thousandths),
                     leave_scale: scale(state.recent_change.leave_scale),
                 };

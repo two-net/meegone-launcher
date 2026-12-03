@@ -3927,7 +3927,7 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRead
 }
 
 /// How many slots the frame has.
-const FRAME_SLOTS: usize = 183;
+const FRAME_SLOTS: usize = 184;
 /// The first of the slots ADR 0045 adds: its colours, the indicator's bars and what comes and
 /// goes over the home views.
 const PALETTE_SLOTS: usize = 157;
@@ -4069,6 +4069,7 @@ const CLOSE_SLOTS: usize = 104;
 /// | 180 | How far below its place a pill or a brief message starts and ends, in hundredths of a dp (ANIM-28, ANIM-29) |
 /// | 181 | In how many ms an age shown in Events or Recent says something else, when the host calls `nativeTick`; -1 while none shows (ADR 0046) |
 /// | 182 | How many brief messages Applications has had: when it changes, the host reads `nativeAppsNotice` and shows it (APPS-14, ADR 0047) |
+/// | 183 | 1 when the last removal from Recent was Clear all, so its message says Recent was cleared and no app was stopped (REC-01, REC-08) |
 fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
     let [events, applications, recent] = frame.pages;
     let menu_items = frame.menu.map_or(0, |menu| {
@@ -4347,6 +4348,9 @@ fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
             .map_or(-1, |ms| i32::try_from(ms).unwrap_or(i32::MAX)),
         // Unsigned in Rust; the host only compares it.
         frame.apps.notices as i32,
+        frame
+            .recent
+            .map_or(0, |recent| i32::from(recent.removed_all)),
     ];
     slots[PALETTE_SLOTS..PALETTE_SLOTS + added.len()].copy_from_slice(&added);
     slots
