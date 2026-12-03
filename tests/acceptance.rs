@@ -6648,3 +6648,95 @@ fn srs7_6_given_the_daily_check_panics_for_3_days_then_settings_says_daily_image
     assert_eq!(*fakes.wallpaper.lock_screen_images_set.lock().unwrap(), 0);
     applications_launch(&fakes, &mut launcher, "mail");
 }
+
+#[test]
+fn ac18_with_animations_removed_what_comes_and_goes_and_setups_track_are_instant() {
+    // ADR 0045: ANIM-05, A11Y-07, AC-18. Each thing that comes and goes over the home views is
+    // all the way in, or gone, in the frame it changes, and so are setup's track and its leaving
+    // (ANIM-25 to ANIM-32).
+    let fakes = animations_removed();
+    let (mut launcher, mut clock) = on_a_phone(&fakes);
+    launcher.dispatch(ShellIntent::Resumed);
+
+    // The home menu (ANIM-25).
+    long_press(&mut launcher, &mut clock, 500.0, 1500.0);
+    let frame = launcher.frame();
+    assert_eq!(
+        (frame.presences.menu, frame.presences.menu_scale),
+        (10_000, 10_000)
+    );
+    assert!(at_rest(&mut launcher));
+    launcher.dispatch(ShellIntent::Back);
+    assert_eq!(launcher.frame().presences.menu, 0);
+    assert!(at_rest(&mut launcher));
+
+    // Settings (ANIM-26), and a dialog over it with its scrim (ANIM-27).
+    launcher.dispatch(ShellIntent::OpenSettings);
+    assert_eq!(launcher.frame().presences.settings, 10_000);
+    assert!(at_rest(&mut launcher));
+    launcher.dispatch(ShellIntent::DialogShown(true));
+    let frame = launcher.frame();
+    assert_eq!(
+        (
+            frame.presences.dialog,
+            frame.presences.dialog_scrim,
+            frame.presences.dialog_scale
+        ),
+        (10_000, 10_000, 10_000)
+    );
+    assert!(at_rest(&mut launcher));
+    launcher.dispatch(ShellIntent::DialogShown(false));
+    let frame = launcher.frame();
+    assert_eq!(
+        (frame.presences.dialog, frame.presences.dialog_scrim),
+        (0, 0)
+    );
+    launcher.dispatch(ShellIntent::Back);
+    assert_eq!(launcher.frame().presences.settings, 0);
+    assert!(at_rest(&mut launcher));
+
+    // A brief message (ANIM-28).
+    launcher.dispatch(ShellIntent::ToastShown(true));
+    assert_eq!(launcher.frame().presences.toast, 10_000);
+    assert!(at_rest(&mut launcher));
+    launcher.dispatch(ShellIntent::ToastShown(false));
+    assert_eq!(launcher.frame().presences.toast, 0);
+    assert!(at_rest(&mut launcher));
+
+    // Edit mode's pills (ANIM-29).
+    long_press(&mut launcher, &mut clock, 500.0, 1500.0);
+    launcher.dispatch(ShellIntent::ChooseMenuItem(MenuItem::EditApplications));
+    assert_eq!(launcher.frame().presences.edit_pills, 10_000);
+    assert!(at_rest(&mut launcher));
+    launcher.dispatch(ShellIntent::Back);
+    assert_eq!(launcher.frame().presences.edit_pills, 0);
+    assert!(at_rest(&mut launcher));
+
+    // Setup run again: its track moves at once (ANIM-31), and it is gone at once (ANIM-32).
+    launcher.dispatch(ShellIntent::OpenSettings);
+    launcher.view().settings().run_setup_again();
+    let frame = launcher.frame();
+    assert_eq!(frame.setup_motion.track, 0);
+    assert!(at_rest(&mut launcher));
+    let finishes = frame.setup_finishes;
+    launcher.view().setup().continue_tapped();
+    assert_eq!(launcher.frame().setup_motion.track, 1000);
+    assert!(at_rest(&mut launcher));
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::DefaultHome);
+    assert_eq!(launcher.frame().setup_motion.track, 2000);
+    assert!(at_rest(&mut launcher));
+    launcher.view().setup().continue_tapped();
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::Notifications);
+    launcher.view().setup().not_now_tapped(AccessItem::Usage);
+    let frame = launcher.frame();
+    assert_eq!(frame.setup, None);
+    assert_eq!(frame.setup_motion.leaving, None);
+    assert_eq!(frame.setup_finishes, finishes + 1);
+    assert!(at_rest(&mut launcher));
+}
