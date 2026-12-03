@@ -100,6 +100,9 @@ pub struct ImageSetup {
     pub today: Option<TodayEntry>,
     /// Whether today's image is being read.
     pub loading: bool,
+    /// The time, as the device writes it, over the preview as on a lock screen, such as
+    /// "07:00"; it moves on each minute (ADR 0045).
+    pub clock: String,
 }
 
 /// Today's image as setup's lock-screen image step shows it (ONB-01).
@@ -223,6 +226,9 @@ pub enum LockImageIntent {
     },
     /// The step's switch: only the step changes, nothing is saved (WALL-02).
     SetupSwitched(bool),
+    /// A minute turned while setup's step shows: the clock over its preview says the new time
+    /// (ADR 0045). The shell sends it with the tick.
+    ClockTick,
     /// Continue on the step: the daily image is turned on, if the switch is on, and today's
     /// check runs at once on the job's thread, within its rules, so the image is on the lock
     /// screen within a minute on Wi-Fi (ONB-03, WALL-04). With the switch off, the daily image
@@ -467,9 +473,21 @@ impl LockImageHolder {
                 on: !again || self.state.status == ImageStatus::On,
                 today: None,
                 loading: false,
+                clock: String::new(),
             });
         }
+        self.tick_clock();
         self.read_today();
+    }
+
+    /// The step's clock says the time now.
+    fn tick_clock(&mut self) {
+        let now = self
+            .system
+            .format_time(self.system.now_ms(), TimeStyle::Time);
+        if let Some(setup) = &mut self.state.setup {
+            setup.clock = now;
+        }
     }
 
     fn setup_switched(&mut self, on: bool) {
@@ -646,6 +664,7 @@ impl StateHolder for LockImageHolder {
             LockImageIntent::Reset => self.reset(),
             LockImageIntent::OpenSetup { again } => self.open_setup(again),
             LockImageIntent::SetupSwitched(on) => self.setup_switched(on),
+            LockImageIntent::ClockTick => self.tick_clock(),
             LockImageIntent::ConfirmSetup => self.confirm_setup(),
             LockImageIntent::OpenDetails
             | LockImageIntent::OpenSettings

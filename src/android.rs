@@ -1645,7 +1645,7 @@ fn access_item_of(code: i32) -> Option<AccessItem> {
     }
 }
 
-/// A step of first-run setup as the frame's slot 150 gives it, mirrored in `SetupScreens.java`
+/// A step of first-run setup as the frame's slot 150 gives it, mirrored in `SetupTrack.java`
 /// (ONB-01).
 fn setup_step_code(step: SetupStep) -> i32 {
     match step {
@@ -2772,11 +2772,12 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeSetu
 }
 
 /// `String[] nativeSetupImage()`: what setup's lock-screen image step shows besides its switch
-/// and Region, as of the last frame (ONB-01), mirrored in `SetupScreens.java`:
+/// and Region, as of the last frame (ONB-01), mirrored in `SetupTrack.java`:
 /// 1. today's title, or empty before it is read or while offline;
 /// 2. its attribution, as the source gives it (LEGAL-03);
 /// 3. "1" while it has a preview, read with `nativeSetupImagePreview`;
-/// 4. "1" while today's image is being read.
+/// 4. "1" while today's image is being read;
+/// 5. the time over the preview, as on a lock screen, which moves on each minute (ADR 0045).
 ///
 /// Empty unless the frame's slot 153 says the step shows.
 ///
@@ -2804,6 +2805,7 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeSetu
                     today.map_or("", |today| today.attribution.as_str()),
                     flag(today.is_some_and(|today| today.preview.is_some())),
                     flag(content.loading),
+                    content.clock.as_str(),
                 ]
             });
             let array = env
@@ -4013,7 +4015,7 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRead
 }
 
 /// How many slots the frame has.
-const FRAME_SLOTS: usize = 185;
+const FRAME_SLOTS: usize = 193;
 /// The first of the slots ADR 0045 adds: its colours, the indicator's bars and what comes and
 /// goes over the home views.
 const PALETTE_SLOTS: usize = 157;
@@ -4157,6 +4159,12 @@ const CLOSE_SLOTS: usize = 104;
 /// | 182 | How many brief messages Applications has had: when it changes, the host reads `nativeAppsNotice` and shows it (APPS-14, ADR 0047) |
 /// | 183 | 1 when the last removal from Recent was Clear all, so its message says Recent was cleared and no app was stopped (REC-01, REC-08) |
 /// | 184 | 1 while Settings → About offers Run setup again (ADR 0047) |
+/// | 185 | The steps on setup's path, one bit each by `SetupStep::index`, or 0 while it doesn't show (ADR 0045) |
+/// | 186 | Where setup's track of steps is drawn, in thousandths of a place along its path (ANIM-31) |
+/// | 187 | Setup's opacity while it leaves, in thousandths, or -1 while it isn't leaving (ANIM-32) |
+/// | 188 | Setup's scale while it leaves, in thousandths (ANIM-32) |
+/// | 189 | How many times setup has finished since MeeGone started: when it changes, the host says where the other views are (ONB-01) |
+/// | 190–192 | The stops of the wordmark's gradient on Welcome, as ARGB (ADR 0045) |
 fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
     let [events, applications, recent] = frame.pages;
     let menu_items = frame.menu.map_or(0, |menu| {
@@ -4439,6 +4447,14 @@ fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
             .recent
             .map_or(0, |recent| i32::from(recent.removed_all)),
         i32::from(frame.setup_again_offered),
+        frame.setup.map_or(0, |setup| i32::from(setup.path.bits())),
+        frame.setup_motion.track,
+        frame.setup_motion.leaving.map_or(-1, i32::from),
+        i32::from(frame.setup_motion.scale),
+        i32::from(frame.setup_finishes),
+        argb(palette.wordmark[0]),
+        argb(palette.wordmark[1]),
+        argb(palette.wordmark[2]),
     ];
     slots[PALETTE_SLOTS..PALETTE_SLOTS + added.len()].copy_from_slice(&added);
     slots

@@ -404,7 +404,7 @@ final class A11yTour {
             theme = "Dark";
             views.auditSetTheme(DARK);
             settle(() -> check(screen, () -> {
-                if (step == SetupScreens.LOCK_SCREEN_IMAGE) {
+                if (step == SetupTrack.LOCK_SCREEN_IMAGE) {
                     List<View> on = new ArrayList<>();
                     A11yAudit.each(activity.getWindow().getDecorView(),
                             view -> view instanceof CompoundButton && view.isShown()
@@ -414,7 +414,8 @@ final class A11yTour {
                         toggle.performClick();
                     }
                 }
-                boolean answered = click(R.string.setup_not_now) || click(R.string.setup_continue);
+                boolean answered = click(R.string.setup_not_now) || click(R.string.setup_continue)
+                        || click(R.string.setup_get_started);
                 if (!answered) {
                     skip(screen, "no answer to give");
                     next.run();

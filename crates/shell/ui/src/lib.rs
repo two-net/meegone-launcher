@@ -42,6 +42,7 @@ pub use meegone_settings_ui::{
     AccessItem, AccessStatus, HomeTarget, SetupFrame, SetupStep, ThemeChoice,
 };
 use meegone_settings_ui::{HomeBanner, SettingsView, SetupView};
+use meegone_shell_state::SetupMotionState;
 pub use meegone_shell_state::{BADGE_ROWS, Failures, Feature, PresenceState, RECENT_ROWS};
 use meegone_shell_state::{HomeShell, HomeView, MenuItem, SettingsGroup, ShellIntent};
 
@@ -501,6 +502,11 @@ pub struct HomeFrame {
     /// In how many ms an age shown says something else, when the host sends
     /// [`ShellIntent::Tick`], or `None` while no age shows (ADR 0046).
     pub tick_in_ms: Option<u64>,
+    /// Setup's track of steps, and setup leaving (ANIM-31, ANIM-32, ADR 0045).
+    pub setup_motion: SetupMotionFrame,
+    /// How many times setup has finished since MeeGone started: each time, the host says where
+    /// the other views are (ONB-01, ADR 0045).
+    pub setup_finishes: u16,
 }
 
 /// The colours ADR 0045 adds to SRS 5.3's, as the host draws them.
@@ -515,6 +521,32 @@ pub struct Palette {
     pub shadow: (Rgb, u8),
     /// The ring around an icon on its Recent card, and its opacity from 0 to 255.
     pub icon_ring: (Rgb, u8),
+    /// The stops of the wordmark's gradient on Welcome, each readable on the background.
+    pub wordmark: [Rgb; 3],
+}
+
+/// Setup's motion as the host draws it, in thousandths (ANIM-31, ANIM-32, ADR 0045).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SetupMotionFrame {
+    /// Where the track of steps is drawn, in thousandths of a place along setup's path.
+    pub track: i32,
+    /// Setup's opacity while it leaves, from 1000 to 0, or `None` while it isn't leaving.
+    pub leaving: Option<u16>,
+    /// Its scale while it leaves, from 1000 up.
+    pub scale: u16,
+}
+
+impl SetupMotionFrame {
+    fn of(state: &SetupMotionState) -> Self {
+        let thousandths = |value: f64| (value * 1000.0).round();
+        Self {
+            track: thousandths(state.track) as i32,
+            leaving: state
+                .leaving
+                .then(|| thousandths(state.alpha.clamp(0.0, 1.0)) as u16),
+            scale: thousandths(state.scale.clamp(0.0, 60.0)) as u16,
+        }
+    }
 }
 
 /// How far each thing that comes and goes over the home views has come in, in ten-thousandths:
@@ -926,7 +958,8 @@ impl ShellView {
                 || state.pinch.animating
                 || state.close.animating
                 || state.recent_change.animating
-                || state.presences.animating(),
+                || state.presences.animating()
+                || state.setup_motion.animating,
             menu: state.menu.map(|menu| MenuFrame {
                 items: menu.items,
                 anchor: menu
@@ -990,6 +1023,7 @@ impl ShellView {
                 switch_off: tokens.switch_off,
                 shadow: (Rgb::hex(0x000000), alpha(tokens.shadow_percent)),
                 icon_ring: (tokens.icon_ring, alpha(tokens.icon_ring_percent)),
+                wordmark: tokens.wordmark(),
             },
             indicator_bars: HomeView::ALL.map(|view| {
                 let near = (1.0 - state.carousel.distance(state.current, view)).clamp(0.0, 1.0);
@@ -998,6 +1032,10 @@ impl ShellView {
             }),
             presences: PresenceFrame::of(&state.presences),
             tick_in_ms: shell.next_tick_ms(),
+            setup_motion: SetupMotionFrame::of(&state.setup_motion),
+            setup_finishes: settings_store
+                .contain(|| settings_store.state().setup_finishes)
+                .unwrap_or_default(),
         }
     }
 

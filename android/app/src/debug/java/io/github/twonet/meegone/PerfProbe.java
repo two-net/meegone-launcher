@@ -245,11 +245,12 @@ final class PerfProbe {
             Log.i(TAG, "setup-done");
             return;
         }
-        if (step == SetupScreens.LOCK_SCREEN_IMAGE) {
+        if (step == SetupTrack.LOCK_SCREEN_IMAGE) {
             A11yAudit.each(views.getRootView(), view -> view instanceof CompoundButton
                     && view.isShown() && ((CompoundButton) view).isChecked(), View::performClick);
         }
-        if (!click(views, R.string.setup_not_now) && !click(views, R.string.setup_continue)) {
+        if (!click(views, R.string.setup_not_now) && !click(views, R.string.setup_continue)
+                && !click(views, R.string.setup_get_started)) {
             Log.w(TAG, "No answer to setup's step " + step);
             return;
         }

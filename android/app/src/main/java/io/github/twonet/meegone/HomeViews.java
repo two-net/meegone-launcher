@@ -53,6 +53,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -241,9 +242,9 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private static final int REGION = 148; // 0 Automatic, else its place in nativeRegions; or -1
     private static final int RESET_OFFERED = 149; // 1 while Reset launcher is offered
     // First-run setup and the home-app banner (ONB-01, ONB-02, ONB-04, ADR 0036):
-    private static final int SETUP_STEP = 150; // a SetupScreens step; -1 while none shows
-    private static final int SETUP_PUT_OFF = 151; // SetupScreens.*_PUT_OFF bits
-    private static final int SETUP_IMAGE_SWITCH = 152; // SetupScreens.SWITCH_*; -1 Continue alone
+    private static final int SETUP_STEP = 150; // a SetupTrack step; -1 while none shows
+    private static final int SETUP_PUT_OFF = 151; // SetupTrack.*_PUT_OFF bits
+    private static final int SETUP_IMAGE_SWITCH = 152; // SetupTrack.SWITCH_*; -1 Continue alone
     private static final int SETUP_IMAGE_REVISION = 153; // changes when it changes; -1 none
     private static final int HOME_BANNER = 154; // 1 while the banner shows
     // Parts that stopped working (ARCH-09, ADR 0043):
@@ -281,7 +282,13 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     /** The weight of ordinary text. */
     private static final int REGULAR = 400;
     private static final int SETUP_AGAIN = 184; // 1 while About offers Run setup again
-    private static final int FRAME_SIZE = 185;
+    private static final int SETUP_PATH = 185; // the steps on setup's path, a bit each
+    private static final int SETUP_TRACK = 186; // where its track is drawn, in thousandths
+    private static final int SETUP_LEAVE_ALPHA = 187; // its opacity leaving, ‰; -1 not leaving
+    private static final int SETUP_LEAVE_SCALE = 188; // its scale leaving, in thousandths
+    private static final int SETUP_FINISHED = 189; // how many times setup has finished
+    private static final int WORDMARK = 190; // to 192: the wordmark's gradient, ARGB
+    private static final int FRAME_SIZE = 193;
     /** The parts of MeeGone that fail on their own, as the Rust app's {@code Feature} numbers them. */
     private static final int FEATURE_APPLICATIONS = 0;
     private static final int FEATURE_EVENTS = 1;
@@ -501,7 +508,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private final ImageDetails imageDetails;
     private final PastImages pastImages;
     /** Covers everything but the menu until first-run setup is finished (ONB-01). */
-    private final SetupScreens setup;
+    private final SetupTrack setup;
     /** Offers to make MeeGone the default home app, at the bottom of the home views (ONB-04). */
     private final HomeBannerView banner;
     /** The Events and Recent pages' and Settings' scrolling, which the theme colours. */
@@ -616,6 +623,12 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     /** Setup's step as shown, or -1 for none; and its image screen's revision last read. */
     private int setupShown = -1;
     private int setupImageRead = -1;
+    /** How many times setup had finished at the last frame, or -1 before the first. */
+    private int setupFinishes = -1;
+    /** Setup finished and its hint waits for it to have left. */
+    private boolean finishHint;
+    /** The wordmark's gradient as of the last frame. */
+    private final int[] wordmark = new int[3];
     private int bannerShown = -1;
     /** The FEATURE_* bits of the parts this view no longer draws (ARCH-09, ADR 0043). */
     private int failed;
@@ -1163,7 +1176,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         pastLayer = sheet(pastImages);
 
         // Above every other screen, until setup is finished (ONB-01, ADR 0036).
-        setup = new SetupScreens(context, new SetupScreens.Listener() {
+        setup = new SetupTrack(context, new SetupTrack.Listener() {
             @Override
             public void next() {
                 answered(nativeSetupContinue());
@@ -1211,7 +1224,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             }
         });
         setup.setVisibility(GONE);
-        scrolls.add(setup);
+        scrolls.addAll(Arrays.asList(setup.scrolls()));
         addView(setup, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         menu = new MenuCard(context);
@@ -2470,11 +2483,17 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      */
     private void applySetup() {
         int step = frame[SETUP_STEP];
-        if (setup.show(step)) {
-            // A dialog, such as Region's, belonged to the screen before.
+        int leaving = frame[SETUP_LEAVE_ALPHA];
+        // Drawn while it shows, and while it leaves, fading and growing (ANIM-32).
+        if (!setup.present(leaving >= 0 ? Math.max(1, leaving * 10) : 0, step >= 0)) {
+            setup.forgetImage();
+        }
+        setup.leave(leaving >= 0 ? leaving : 1000, leaving >= 0 ? frame[SETUP_LEAVE_SCALE] : 1000);
+        if (setup.show(step, frame[SETUP_PATH], frame[SETUP_TRACK])) {
+            // A list, such as Region's, belonged to the step before.
             closeSettingsDialog();
             setupImageRead = -1;
-            if (step == SetupScreens.LOCK_SCREEN_IMAGE) {
+            if (step == SetupTrack.LOCK_SCREEN_IMAGE) {
                 // The device's language, and so Automatic's region, may have changed.
                 regions = nativeRegions();
             }
@@ -2483,25 +2502,43 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             setupShown = step;
             coverLayers();
         }
+        applySetupFinished(leaving >= 0);
         if (step < 0) {
             return;
         }
-        setup.colour(palette);
+        System.arraycopy(frame, WORDMARK, wordmark, 0, wordmark.length);
+        setup.colour(palette, wordmark);
         switch (step) {
-            case SetupScreens.DEFAULT_HOME:
+            case SetupTrack.DEFAULT_HOME:
                 setup.showDefaultHome(frame[ACCESS_INSTRUCTIONS] == AccessSettings.DEFAULT_HOME
                         ? instructions
                         : null);
                 break;
-            case SetupScreens.LOCK_SCREEN_IMAGE:
+            case SetupTrack.LOCK_SCREEN_IMAGE:
                 applySetupImage();
                 break;
-            case SetupScreens.ACCESS:
+            case SetupTrack.ACCESS:
                 setup.showAccess(frame[NOTIFICATION_ACCESS] > 0, frame[USAGE_ACCESS] > 0,
                         frame[SETUP_PUT_OFF], frame[ACCESS_INSTRUCTIONS], instructions);
                 break;
             default:
                 break;
+        }
+    }
+
+    /**
+     * Each time setup finishes, once it has left, a brief message says where the other two
+     * views are (ONB-01, ADR 0045). A finish before this view's first frame isn't news.
+     */
+    private void applySetupFinished(boolean leaving) {
+        int finishes = frame[SETUP_FINISHED];
+        if (setupFinishes >= 0 && finishes != setupFinishes) {
+            finishHint = true;
+        }
+        setupFinishes = finishes;
+        if (finishHint && !leaving && frame[SETUP_STEP] < 0) {
+            finishHint = false;
+            say(getResources().getString(R.string.setup_finished_hint));
         }
     }
 
@@ -2516,7 +2553,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         }
         try {
             int switchState = frame[SETUP_IMAGE_SWITCH];
-            String reason = switchState == SetupScreens.SWITCH_UNAVAILABLE
+            String reason = switchState == SetupTrack.SWITCH_UNAVAILABLE
                     ? Problems.text(getResources(), nativeImageUnavailableReason())
                     : null;
             setup.showImage(switchState, reason, regionName(frame[REGION]));
@@ -4052,7 +4089,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         cover(imageDetails, top > LAYER_DETAILS);
         cover(settings, top > LAYER_SETTINGS);
         cover(pastImages, top > LAYER_PAST);
-        cover(setup, top > LAYER_SETUP);
+        // Leaving, setup is already gone for screen readers and a keyboard (ANIM-32).
+        cover(setup, top > LAYER_SETUP || setup.leaving());
     }
 
     private static void cover(ViewGroup layer, boolean covered) {
@@ -4195,7 +4233,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         } else if (frame[IMAGE_DETAILS] != 0) {
             return imageDetails;
         } else if (frame[SETUP_STEP] >= 0) {
-            return setup;
+            return setup.scroll();
         } else if (menuOpen()) {
             return menu.scroll();
         } else if (frame[FOLDER] >= 0) {
@@ -4708,7 +4746,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      */
     private native String nativeSetupImageSwitch(boolean on);
 
-    /** Setup's image screen as of the last frame, in SetupScreens' fields (ONB-01). */
+    /** Setup's image screen as of the last frame, in SetupTrack' fields (ONB-01). */
     private native String[] nativeSetupImage();
 
     /** Today's preview on setup's image screen as read at {@code revision}, or null (SEC-02). */

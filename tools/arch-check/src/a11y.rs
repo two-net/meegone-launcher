@@ -20,7 +20,19 @@ use crate::{Violation, files_under, relative};
 /// Colour literals the host may write, as `(file, literal, reason)`. The file is relative to
 /// the repository root, and the literal is matched as written, anywhere in that file. An entry
 /// that matches nothing is reported, so the list stays true.
-pub const COLOUR_ALLOWED: [(&str, &str, &str); 15] = [
+pub const COLOUR_ALLOWED: [(&str, &str, &str); 17] = [
+    (
+        "android/app/src/main/java/io/github/twonet/meegone/SetupTrack.java",
+        "Color.WHITE",
+        "the time over today's image in setup's phone frame, white as the lock screen draws it \
+         over any image, on the image's top darkened for it (ONB-01, ADR 0045)",
+    ),
+    (
+        "android/app/src/main/java/io/github/twonet/meegone/SetupTrack.java",
+        "Color.BLACK",
+        "the shade that darkens the top of today's image under that time, and the time's \
+         shadow, as on a lock screen (ONB-01, ADR 0045)",
+    ),
     (
         "android/app/src/main/java/io/github/twonet/meegone/SheetHeader.java",
         "Color.WHITE",

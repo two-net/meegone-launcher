@@ -91,6 +91,10 @@ pub fn tokens(theme: Theme) -> &'static Tokens {
 /// meaningful graphic (THEME-07, A11Y-03).
 pub const APP_ACCENT_CONTRAST: f64 = 3.0;
 
+/// MeeGone's own colours, cyan to violet to pink: the launcher icon's background and the
+/// gradient of "Gone" in setup's wordmark (ADR 0045).
+pub const BRAND: [Rgb; 3] = [Rgb::hex(0x2ED3F0), Rgb::hex(0x7C7CFF), Rgb::hex(0xFF5FA2)];
+
 impl Tokens {
     /// An app's accent as this theme draws it: the colour derived from its icon, made darker or
     /// lighter, keeping its hue, until it has at least 3:1 contrast against the background
@@ -103,6 +107,13 @@ impl Tokens {
     /// 3:1 against it (EVT-09, THEME-07, ADR 0045). The stripe and the count's disc use it.
     pub fn app_marker(&self, accent: Rgb) -> Rgb {
         accent.with_contrast(self.surface, APP_ACCENT_CONTRAST)
+    }
+
+    /// The stops of the wordmark's gradient on Welcome: [`BRAND`]'s colours, each made darker
+    /// or lighter until it has at least 3:1 against the background, as large text needs
+    /// (A11Y-03, ADR 0045).
+    pub fn wordmark(&self) -> [Rgb; 3] {
+        BRAND.map(|stop| stop.with_contrast(self.background, Need::LargeText.ratio()))
     }
 
     /// An app's accent as text on the surface, such as its name on its Events card: at least
@@ -220,7 +231,7 @@ const BACKGROUNDS: &[Ink] = &[Ink::Background, Ink::Surface];
 pub const PAIRINGS: &[Pairing] = &[
     Pairing {
         what: "Labels, titles and body text",
-        drawn_by: "AppCell, RecentList, EventsList, EventsHeader, SettingsRows, ImageCard, ImageDetails, PastImages, SetupScreens",
+        drawn_by: "AppCell, RecentList, EventsList, EventsHeader, SettingsRows, ImageCard, ImageDetails, PastImages, SetupTrack",
         foreground: Ink::TextPrimary,
         on: BACKGROUNDS,
         need: Need::Text,
@@ -255,7 +266,7 @@ pub const PAIRINGS: &[Pairing] = &[
     },
     Pairing {
         what: "Text and glyphs on the accent: filled pills, glyph tiles, a chosen segment's mark",
-        drawn_by: "Pills, AccessCard, SetupScreens",
+        drawn_by: "Pills, AccessCard, SetupTrack, SetupHero",
         foreground: Ink::OnAccent,
         on: &[Ink::Accent],
         need: Need::Text,
@@ -520,6 +531,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_wordmark_reads_in_both_themes() {
+        // A11Y-03, ADR 0045: the wordmark is 52 sp, large text.
+        for theme in THEMES {
+            let t = tokens(theme);
+            for stop in t.wordmark() {
+                assert!(stop.contrast_ratio(t.background) >= 3.0);
+            }
+        }
+        assert_eq!(
+            DARK.wordmark(),
+            BRAND,
+            "on the dark background it is as drawn"
+        );
     }
 
     #[test]

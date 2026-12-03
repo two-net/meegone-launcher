@@ -32,6 +32,9 @@ pub struct SettingsState {
     pub instructions: Option<(AccessItem, Problem)>,
     /// First-run setup, while it shows (ONB-01). It covers the home views.
     pub setup: Option<Setup>,
+    /// How many times setup has finished since MeeGone started, so the host can say where the
+    /// other views are each time it does (ONB-01, ADR 0045).
+    pub setup_finishes: u16,
     pub problem: Option<Problem>,
 }
 
@@ -50,11 +53,73 @@ pub enum SetupStep {
     Access,
 }
 
+impl SetupStep {
+    /// Every step, in order.
+    pub const ALL: [SetupStep; 4] = [
+        SetupStep::Welcome,
+        SetupStep::DefaultHome,
+        SetupStep::LockScreenImage,
+        SetupStep::Access,
+    ];
+
+    /// The step's place among [`SetupStep::ALL`].
+    pub fn index(self) -> usize {
+        match self {
+            SetupStep::Welcome => 0,
+            SetupStep::DefaultHome => 1,
+            SetupStep::LockScreenImage => 2,
+            SetupStep::Access => 3,
+        }
+    }
+}
+
+/// The steps a run of setup goes through, in order (ONB-01, ADR 0045): those it needed when it
+/// started, without the default-home step while MeeGone held the role or the access step while
+/// both were allowed, and any it came to anyway. Steps it skips on the way stay on it, so the
+/// track of steps never jumps under the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SetupPath(u8);
+
+impl SetupPath {
+    /// The path with `step` on it.
+    pub fn with(self, step: SetupStep) -> Self {
+        Self(self.0 | 1 << step.index())
+    }
+
+    pub fn contains(self, step: SetupStep) -> bool {
+        self.0 & 1 << step.index() != 0
+    }
+
+    /// How many steps are on it.
+    pub fn len(self) -> usize {
+        self.0.count_ones() as usize
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// `step`'s place on the path: how many of its steps come before it.
+    pub fn place(self, step: SetupStep) -> usize {
+        SetupStep::ALL[..step.index()]
+            .iter()
+            .filter(|before| self.contains(**before))
+            .count()
+    }
+
+    /// One bit for each step on it, by [`SetupStep::index`].
+    pub fn bits(self) -> u8 {
+        self.0
+    }
+}
+
 /// First-run setup while it shows (ONB-01, ADR 0036). Nothing of it is saved until it is
 /// finished, so leaving MeeGone part-way starts it again at Welcome next time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setup {
     pub step: SetupStep,
+    /// The steps this run goes through (ADR 0045).
+    pub path: SetupPath,
     /// "Not now" on notification access: answered, so setup doesn't wait for it (ONB-02).
     pub notifications_put_off: bool,
     /// "Not now" on usage access (ONB-02).
@@ -65,9 +130,10 @@ pub struct Setup {
 }
 
 impl Setup {
-    fn start() -> Self {
+    fn start(path: SetupPath) -> Self {
         Self {
             step: SetupStep::Welcome,
+            path: path.with(SetupStep::Welcome),
             notifications_put_off: false,
             usage_put_off: false,
             again: false,
@@ -189,12 +255,29 @@ impl SettingsHolder {
             self.state.setup = None;
             return;
         }
-        let setup = *self.state.setup.get_or_insert_with(Setup::start);
+        let path = self.path();
+        let setup = *self.state.setup.get_or_insert_with(|| Setup::start(path));
         match setup.step {
             SetupStep::DefaultHome if self.state.default_home => self.advance(),
             SetupStep::Access if self.both_answered(&setup) => self.finish_setup(),
             _ => {}
         }
+    }
+
+    /// The steps setup would go through from Welcome now (ADR 0045).
+    fn path(&self) -> SetupPath {
+        let mut path = SetupPath::default()
+            .with(SetupStep::Welcome)
+            .with(SetupStep::LockScreenImage);
+        if !self.state.default_home {
+            path = path.with(SetupStep::DefaultHome);
+        }
+        if self.state.notification_access != Access::Granted
+            || self.state.usage_access != Access::Granted
+        {
+            path = path.with(SetupStep::Access);
+        }
+        path
     }
 
     /// Whether both accesses are allowed, or put off with "Not now" (ONB-02).
@@ -237,7 +320,13 @@ impl SettingsHolder {
             return;
         };
         match self.next_step(setup.step) {
-            Some(step) => self.state.setup = Some(Setup { step, ..setup }),
+            Some(step) => {
+                self.state.setup = Some(Setup {
+                    step,
+                    path: setup.path.with(step),
+                    ..setup
+                });
+            }
             None => self.finish_setup(),
         }
     }
@@ -269,11 +358,12 @@ impl SettingsHolder {
     /// Starts setup again at Welcome, unless it shows already (ADR 0047).
     fn run_setup_again(&mut self) {
         if self.state.setup.is_none() {
+            // What the system says now decides the path.
+            self.refresh();
             self.state.setup = Some(Setup {
                 again: true,
-                ..Setup::start()
+                ..Setup::start(self.path())
             });
-            self.refresh();
         }
     }
 
@@ -282,6 +372,7 @@ impl SettingsHolder {
     fn finish_setup(&mut self) {
         self.setup_finished = true;
         self.state.setup = None;
+        self.state.setup_finishes = self.state.setup_finishes.wrapping_add(1);
         let install = self.system.installed_ms();
         self.change(|s| s.setup_install_ms = Some(install));
     }
@@ -397,7 +488,11 @@ impl StateHolder for SettingsHolder {
         };
         match self.previous_step(setup.step) {
             Some(step) => {
-                self.state.setup = Some(Setup { step, ..setup });
+                self.state.setup = Some(Setup {
+                    step,
+                    path: setup.path.with(step),
+                    ..setup
+                });
                 true
             }
             None if setup.again => {
@@ -686,6 +781,11 @@ mod tests {
             holder.state().setup,
             Some(Setup {
                 step: SetupStep::Welcome,
+                path: SetupPath::default()
+                    .with(SetupStep::Welcome)
+                    .with(SetupStep::DefaultHome)
+                    .with(SetupStep::LockScreenImage)
+                    .with(SetupStep::Access),
                 notifications_put_off: false,
                 usage_put_off: false,
                 again: false,
@@ -706,6 +806,56 @@ mod tests {
         assert_eq!(holder.state().setup, None);
         assert_eq!(store.get().setup_install_ms, Some(INSTALLED_MS));
         (fakes, store, holder)
+    }
+
+    #[test]
+    fn setups_path_leaves_out_what_is_done_and_keeps_what_it_skips_on_the_way() {
+        // ADR 0045: the track of steps never jumps under the user.
+        let (fakes, _, mut holder) = fresh_install(|fakes| {
+            *fakes.usage.access.lock().unwrap() = Access::Granted;
+        });
+        let path = holder.state().setup.unwrap().path;
+        assert_eq!(
+            path.len(),
+            4,
+            "the default home and one access are still to do"
+        );
+        assert_eq!(path.place(SetupStep::LockScreenImage), 2);
+
+        holder.handle(SettingsIntent::SetupContinue);
+        *fakes.system.default_home.lock().unwrap() = true;
+        holder.handle(SettingsIntent::Refresh);
+        let setup = holder.state().setup.unwrap();
+        assert_eq!(setup.step, SetupStep::LockScreenImage);
+        assert_eq!(setup.path, path, "the default-home step stays on it");
+
+        let (_, _, done) = fresh_install(|fakes| {
+            *fakes.system.default_home.lock().unwrap() = true;
+            *fakes.notifications.access.lock().unwrap() = Access::Granted;
+            *fakes.usage.access.lock().unwrap() = Access::Granted;
+        });
+        let path = done.state().setup.unwrap().path;
+        assert_eq!(path.len(), 2);
+        assert!(!path.contains(SetupStep::DefaultHome));
+        assert!(!path.contains(SetupStep::Access));
+        assert_eq!(path.place(SetupStep::LockScreenImage), 1);
+    }
+
+    #[test]
+    fn each_time_setup_finishes_is_counted() {
+        // ADR 0045: the host says where the other views are each time.
+        let (_, _, mut holder) = finished_setup();
+        assert_eq!(holder.state().setup_finishes, 1);
+
+        holder.handle(SettingsIntent::RunSetupAgain);
+        assert!(holder.on_back(), "left from Welcome");
+        assert_eq!(holder.state().setup_finishes, 1, "leaving isn't finishing");
+
+        holder.handle(SettingsIntent::RunSetupAgain);
+        for _ in 0..3 {
+            holder.handle(SettingsIntent::SetupContinue);
+        }
+        assert_eq!(holder.state().setup_finishes, 2);
     }
 
     #[test]

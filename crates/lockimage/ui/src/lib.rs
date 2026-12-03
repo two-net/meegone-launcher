@@ -671,6 +671,8 @@ pub struct SetupImageContent {
     pub today: Option<TodayEntry>,
     /// Whether today's image is being read.
     pub loading: bool,
+    /// The time over the preview, as on a lock screen (ADR 0045).
+    pub clock: String,
 }
 
 /// Setup's lock-screen image step (ONB-01, ADR 0036): today's image, the switch, on until the
@@ -744,6 +746,7 @@ impl ImageSetupStep {
         state.setup.as_ref().map(|setup| SetupImageContent {
             today: setup.today.clone(),
             loading: setup.loading,
+            clock: setup.clock.clone(),
         })
     }
 }

@@ -24,6 +24,7 @@ mod press;
 mod recent_change;
 mod return_home;
 mod search;
+mod setup_motion;
 mod shared;
 mod timed;
 
@@ -89,6 +90,8 @@ use return_home::ReturnHome;
 pub use return_home::ReturnHomeState;
 pub use search::SearchState;
 use search::{Change, Geometry, Pull, SearchMotion};
+use setup_motion::SetupMotion;
+pub use setup_motion::SetupMotionState;
 
 /// The three home views, left to right (HOME-02).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -230,6 +233,8 @@ pub struct ShellState {
     /// What comes and goes over the home views, as it is drawn: menus, the screens that slide
     /// over them, a dialog, a brief message, the pills at their foot and the banner (ADR 0045).
     pub presences: Presences,
+    /// First-run setup's track of steps, and setup leaving (ANIM-31, ANIM-32, ADR 0045).
+    pub setup_motion: SetupMotionState,
 }
 
 impl ShellState {
@@ -474,6 +479,7 @@ pub struct HomeShell {
     /// What comes and goes over the home views (ADR 0045), and whether the host shows a
     /// dialog or a brief message, which only it knows.
     presences: PresenceMotions,
+    setup_motion: SetupMotion,
     dialog_shown: bool,
     toast_shown: bool,
     /// The icon a dragged app was last held over long enough to make a folder, so it ticks
@@ -535,6 +541,7 @@ impl HomeShell {
             seen_rows: Vec::new(),
             seen_setup: None,
             presences: PresenceMotions::default(),
+            setup_motion: SetupMotion::default(),
             dialog_shown: false,
             toast_shown: false,
             armed_over: None,
@@ -607,6 +614,9 @@ impl HomeShell {
         // A fresh install starts in setup, at Welcome (ONB-01).
         shell.seen_setup = shell.setup_step();
         shell.state.setup_open = shell.setup_shown();
+        let place = shell.setup_place();
+        shell.setup_motion.follow(place, 0.0);
+        shell.state.setup_motion = shell.setup_motion.state();
         // What shows as MeeGone starts, such as the banner, is there at once: nothing slides
         // in (ADR 0045).
         shell.keep_presences_in_step();
@@ -715,6 +725,15 @@ impl HomeShell {
         self.settings
             .contain(|| self.settings.state().setup.is_some_and(|setup| setup.again))
             == Some(true)
+    }
+
+    /// Setup's step's place on its path, while it shows (ADR 0045).
+    fn setup_place(&self) -> Option<usize> {
+        self.setup_step()?;
+        self.settings
+            .state()
+            .setup
+            .map(|setup| setup.path.place(setup.step))
     }
 
     /// Setup's step, while it shows.
@@ -881,6 +900,7 @@ impl HomeShell {
                 self.folder.frame(at);
                 self.search.frame(at);
                 self.presences.frame(at);
+                self.setup_motion.frame(at);
                 self.drag_frame(at);
             }
             ShellIntent::Press { surface, item, at } => self.press_item(surface, item, at),
@@ -905,6 +925,9 @@ impl HomeShell {
             ShellIntent::Tick => {
                 self.events.dispatch(EventsIntent::Tick);
                 self.recent.dispatch(RecentIntent::Tick);
+                if self.setup_step() == Some(SetupStep::LockScreenImage) && self.lockimage_ready() {
+                    self.lockimage.dispatch(LockImageIntent::ClockTick);
+                }
             }
             ShellIntent::Resumed => {
                 self.settings.dispatch(SettingsIntent::Refresh);
@@ -1037,6 +1060,7 @@ impl HomeShell {
         self.state.close_offered = self.close_offered();
         self.state.recent_change = self.recent_change.state();
         self.state.presences = self.presences.state();
+        self.state.setup_motion = self.setup_motion.state();
     }
 
     /// What comes and goes over the home views follows what shows (ADR 0045). The banner
@@ -1441,6 +1465,17 @@ impl HomeShell {
         self.close.state(0, rows.clamp(1, MAX_ROWS))
     }
 
+    /// How long until the device's clock shows the next minute, in its time zone.
+    fn to_next_minute_ms(&self) -> u64 {
+        const MINUTE_MS: i64 = 60_000;
+        let now = self.system.now_ms();
+        let local = i64::try_from(now)
+            .unwrap_or(i64::MAX)
+            .saturating_add(self.system.utc_offset_ms(now));
+        // Never 0: a tick on the minute waits for the next one.
+        u64::try_from(MINUTE_MS - local.rem_euclid(MINUTE_MS)).unwrap_or(1)
+    }
+
     /// Whether Recent shows its cards on screen with nothing covering them, so its density can
     /// change (REC-05, A11Y-05). Not in close mode, whose cards are being tidied. A failed Recent
     /// never offers it (ARCH-09).
@@ -1455,12 +1490,16 @@ impl HomeShell {
     }
 
     /// Whether Recent shows its cards on screen with nothing covering them.
-    /// How long from now until an age shown says something else, in ms, or `None` while none
-    /// shows: the host ticks then, once, and asks again (ADR 0046). Only Events' rows while
-    /// Events shows uncovered, and Recent's cards while Recent shows them, count: nothing
-    /// ticks out of sight, and nothing wakes the device (PWR-02).
+    /// How long from now until an age or a clock shown says something else, in ms, or `None`
+    /// while none shows: the host ticks then, once, and asks again (ADR 0046). Only Events'
+    /// rows while Events shows uncovered, Recent's cards while Recent shows them, and the clock
+    /// on setup's lock-screen image step count: nothing ticks out of sight, and nothing wakes
+    /// the device (PWR-02).
     pub fn next_tick_ms(&self) -> Option<u64> {
-        if self.covered() || self.setup_shown() {
+        if let Some(step) = self.setup_step() {
+            return (step == SetupStep::LockScreenImage).then(|| self.to_next_minute_ms());
+        }
+        if self.covered() {
             return None;
         }
         let now = self.system.now_ms();
@@ -1722,6 +1761,7 @@ impl HomeShell {
         self.folder.finish();
         self.search.finish();
         self.presences.finish();
+        self.setup_motion.finish();
     }
 
     /// A screen reader's or a keyboard's "Next view" or "Previous view" (A11Y-05, A11Y-06). A
@@ -2043,10 +2083,15 @@ impl HomeShell {
             if step.is_none() {
                 self.close_all();
                 self.show_applications_at_top();
+                // The home views come back as from an app while setup leaves (ANIM-32).
+                self.return_home.start(self.carousel.animation_scale());
             }
             self.seen_setup = step;
         }
         self.state.setup_open = step.is_some();
+        let place = self.setup_place();
+        self.setup_motion
+            .follow(place, self.carousel.animation_scale());
     }
 
     /// Closes Settings. Returns whether it was open.

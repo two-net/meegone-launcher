@@ -5897,6 +5897,105 @@ fn onb01_run_setup_again_from_settings() {
 }
 
 #[test]
+fn onb01_the_image_steps_clock_moves_on_with_each_minute() {
+    // ADR 0045: the preview shows the time as the lock screen would, and ticks only there.
+    let (fakes, shared, mut launcher) = fresh_install();
+    assert_eq!(
+        launcher.frame().tick_in_ms,
+        None,
+        "nothing ticks on Welcome"
+    );
+    launcher.view().setup().continue_tapped();
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::DefaultHome);
+    run_image_tasks(&shared, &mut launcher);
+    let frame = launcher.frame();
+    assert_eq!(frame.tick_in_ms, Some(60_000), "on the hour");
+    let clock = || launcher.view().image_setup().content().unwrap().clock;
+    assert_eq!(clock(), "8:00 AM");
+
+    *fakes.system.now_ms.lock().unwrap() += 60_000;
+    launcher.dispatch(ShellIntent::Tick);
+    let shown = launcher.frame().setup_image;
+    assert_ne!(shown, frame.setup_image, "the host reads the step again");
+    assert_eq!(
+        launcher.view().image_setup().content().unwrap().clock,
+        "8:01 AM"
+    );
+
+    launcher.view().setup().continue_tapped();
+    assert_eq!(
+        launcher.frame().tick_in_ms,
+        None,
+        "the access step has no clock"
+    );
+}
+
+#[test]
+fn onb01_setup_slides_between_its_steps_and_leaves_as_applications_comes_back() {
+    // ANIM-31, ANIM-32, ANIM-09, ADR 0045.
+    let (_, _, mut launcher) = fresh_install();
+    let mut clock = 0;
+    let frame = launcher.frame();
+    let path = frame.setup.unwrap().path;
+    assert_eq!(path.len(), 4);
+    assert_eq!(frame.setup_motion.track, 0);
+
+    launcher.view().setup().continue_tapped();
+    launcher.frame();
+    launcher.dispatch(ShellIntent::Frame(Duration::from_millis(clock)));
+    clock += 100;
+    launcher.dispatch(ShellIntent::Frame(Duration::from_millis(clock)));
+    let track = launcher.frame().setup_motion.track;
+    assert!(
+        track > 0 && track < 1000,
+        "part-way to the next step: {track}"
+    );
+    come_to_rest(&mut launcher, &mut clock);
+    assert_eq!(launcher.frame().setup_motion.track, 1000);
+
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::DefaultHome);
+    launcher.view().setup().continue_tapped();
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::Notifications);
+    launcher.view().setup().not_now_tapped(AccessItem::Usage);
+    let frame = launcher.frame();
+    assert_eq!(frame.setup, None);
+    assert_eq!(frame.setup_finishes, 1);
+    assert_eq!(
+        frame.setup_motion.leaving,
+        Some(1000),
+        "it leaves from where it was"
+    );
+    assert!(frame.animating);
+    clock += 16;
+    launcher.dispatch(ShellIntent::Frame(Duration::from_millis(clock)));
+    clock += 100;
+    launcher.dispatch(ShellIntent::Frame(Duration::from_millis(clock)));
+    let frame = launcher.frame();
+    let alpha = frame.setup_motion.leaving.unwrap();
+    assert!(alpha < 1000 && alpha > 0);
+    assert!(frame.setup_motion.scale > 1000);
+    assert!(
+        frame.content_scale < 10_000,
+        "Applications comes back as from an app"
+    );
+
+    come_to_rest(&mut launcher, &mut clock);
+    let frame = launcher.frame();
+    assert_eq!(frame.setup_motion.leaving, None);
+    assert_eq!(frame.content_scale, 10_000);
+    assert_eq!(launcher.shell().state().current, HomeView::Applications);
+}
+
+#[test]
 fn onb01_setup_is_welcome_the_default_home_app_the_lock_screen_image_and_access_without_a_theme_question()
  {
     // Issue #35: ONB-01, ONB-05. At most four screens; System applies by default.

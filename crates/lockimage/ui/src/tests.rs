@@ -841,6 +841,7 @@ fn at_setups_step(today: Option<TodayEntry>, loading: bool) -> LockImageState {
             on: true,
             today,
             loading,
+            clock: "07:00".into(),
         }),
         ..LockImageState::default()
     }
@@ -873,7 +874,8 @@ fn setups_step_shows_todays_image_once_read() {
         step.content(),
         Some(SetupImageContent {
             today: None,
-            loading: true
+            loading: true,
+            clock: "07:00".into(),
         })
     );
 

@@ -482,6 +482,28 @@
     <string name="reset_launcher_confirm">Reset</string>
     <!-- Shown briefly once the launcher has been reset. -->
     <string name="launcher_reset">Launcher reset</string>
+    <!-- Setup's wordmark on Welcome: MeeGone's name, with the part in <b> drawn heavier and in
+         MeeGone's colours (ADR 0045). Keep the name as it is, or write it in your script's
+         letters if it needs them, and keep <b> around its second part. -->
+    <string name="setup_wordmark">Mee<b>Gone</b></string>
+    <!-- Welcome, below the wordmark: MeeGone in one line, its three views and the swipe between
+         them (ADR 0045). -->
+    <string name="setup_lead">Three views. One swipe.</string>
+    <!-- Welcome's button, which goes on to the next step of setup (ONB-01, ADR 0045). -->
+    <string name="setup_get_started">Get started</string>
+    <!-- Setup's default-home step: opens the system's dialog for making MeeGone the default home
+         app (HOME-01, ADR 0045). -->
+    <string name="setup_make_default">Set as default home app</string>
+    <!-- What screen readers announce as a step of setup shows: its name, then its place, such
+         as "Welcome to MeeGone. Step 1 of 4" (A11Y-08, ADR 0045). %1$s is the step's name, %2$d
+         its place and %3$d how many steps there are. -->
+    <string name="setup_step_pane">%1$s. Step %2$d of %3$d</string>
+    <!-- Setup's access step: an access the user has allowed, in place of its buttons
+         (ONB-02, ADR 0045). -->
+    <string name="setup_allowed">Allowed</string>
+    <!-- The brief message once setup has finished, saying where the other two views are
+         (ONB-01, ADR 0045). -->
+    <string name="setup_finished_hint">Swipe sideways to see Events and Recent</string>
     <!-- First-run setup (ONB-01, ADR 0036): at most four screens, which cover the home views
          until it is finished. It never asks about the theme (ONB-05). -->
     <string name="setup_welcome_title">Welcome to MeeGone</string>
