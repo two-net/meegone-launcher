@@ -45,7 +45,8 @@ use crate::{
     Direction, EventsListMode, EventsRow, FOLDER_COLUMNS, Feature, FolderId, GridLayout, HomeFrame,
     HomeView, Launcher, Layout, MenuItem, NotificationMenuItem, PREVIEW_APPS, PastAction,
     PinchEvent, PinchKind, PointerEvent, PointerKind, RECENT_ROWS, RecentMode, RowTarget,
-    SavedHome, SettingsGroup, SetupStep, Shared, ShellIntent, ShownCard, Surface,
+    SavedHome, SettingsGroup, SetupStep, Shared, ShellIntent, ShownCard, Surface, TOAST_HOLD,
+    UNDO_HOLD,
 };
 
 /// JNI's `jboolean`.
@@ -2054,6 +2055,63 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeImag
     })
 }
 
+/// `void nativeDialogShown(boolean shown)`: the host shows one of its dialogs, or it went, so
+/// its card and scrim come in or leave (ANIM-27, ADR 0045).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeDialogShown(
+    env: RawEnv,
+    _views: JObject,
+    shown: JBoolean,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.dispatch(ShellIntent::DialogShown(shown != 0));
+        launcher.frame();
+    });
+}
+
+/// `void nativeToastShown(boolean shown)`: the host shows a brief message, or its time is up,
+/// so it rises in or sinks away (ANIM-28, ADR 0045).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeToastShown(
+    env: RawEnv,
+    _views: JObject,
+    shown: JBoolean,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.dispatch(ShellIntent::ToastShown(shown != 0));
+        launcher.frame();
+    });
+}
+
+/// `long nativeHold(boolean undo)`: how long a brief message stays at least, in ms, or one that
+/// offers Undo; the host lengthens it to what the accessibility settings ask (ANIM-28,
+/// APPS-14).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeHold(
+    _env: RawEnv,
+    _views: JObject,
+    undo: JBoolean,
+) -> i64 {
+    let hold = if undo != 0 { UNDO_HOLD } else { TOAST_HOLD };
+    i64::try_from(hold.as_millis()).unwrap_or(i64::MAX)
+}
+
 /// `void nativeNewImageShown()`: the host decoded the image-of-the-day card's new thumbnail and
 /// is about to draw it over the one it showed, so the cross-fade starts (ANIM-22, ADR 0022).
 ///
@@ -3719,7 +3777,10 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRead
 }
 
 /// How many slots the frame has.
-const FRAME_SLOTS: usize = 157;
+const FRAME_SLOTS: usize = 181;
+/// The first of the slots ADR 0045 adds: its colours, the indicator's bars and what comes and
+/// goes over the home views.
+const PALETTE_SLOTS: usize = 157;
 /// The first of Recent's close-mode slots.
 const CLOSE_SLOTS: usize = 104;
 
@@ -3845,9 +3906,17 @@ const CLOSE_SLOTS: usize = 104;
 /// | 151 | The accesses setup's "Not now" put off, as bits: 1 notification access, 2 usage access. Whether each is granted is in slots 145 and 146, and the item showing instructions in slot 147 (ONB-02) |
 /// | 152 | The switch of setup's lock-screen image step: 1 on, 0 off, 2 unavailable, with its reason from `nativeImageUnavailableReason`, or -1 while the step doesn't show or the lock-screen image isn't working, so the step offers Continue alone (WALL-02, WALL-13, ARCH-09) |
 /// | 153 | The revision of what setup's lock-screen image step shows: when it changes, it is read again with `nativeSetupImage`; -1 under slot 152's -1 (ONB-01) |
-/// | 154 | 1 while the banner that offers to make MeeGone the default home app shows over the home views (ONB-04); otherwise 0 |
+/// | 154 | 1 while the banner that offers to make MeeGone the default home app is drawn over the home views: it shows (ONB-04), or is still sliding away (ANIM-30); otherwise 0 |
 /// | 155 | The features that have stopped working, which the host draws no more, as bits at their `Feature` index: 1 Applications, 2 Events, 4 Recent, 8 the lock-screen image, 16 Settings (ARCH-09, ADR 0043) |
 /// | 156 | Where a card says a feature stopped working, with Restart MeeGone, as bits: 1 Applications, at the bottom of the home views; 2 Events' page; 4 Recent's page; 8 the lock-screen image in Events, where its card was; 16 the lock-screen image in Settings; 32 Settings' own groups (ARCH-09, ADR 0043) |
+/// | 157–161 | ARGB colours ADR 0045 adds to SRS 5.3's: the second surface, text on the accent, danger, the ✕ on danger, and a switch's track when off |
+/// | 162 | ARGB with its alpha: the shadow under what floats over the page (ADR 0045) |
+/// | 163 | ARGB with its alpha: the ring around an icon on its Recent card (REC-04) |
+/// | 164–166 | The opacity of Events', Applications' and Recent's bar of the view indicator, 0 to 255: the nearer the view, the brighter (HOME-09) |
+/// | 167–176 | How far each thing that comes and goes over the home views has come in, in ten-thousandths, a little past 10 000 where it overshoots: the menu, Settings, the image details, the past week, a dialog's card and its scrim, a brief message, edit mode's pills, close mode's pills and the home-app banner (ANIM-25 to ANIM-30, ADR 0045) |
+/// | 177 | Which of slots 167–176 show or are coming, rather than leaving, as bits from 1 for the menu: what is leaving takes no touches (ANIM-03) |
+/// | 178–179 | The menu's and the dialog card's scale, in ten-thousandths (ANIM-25, ANIM-27) |
+/// | 180 | How far below its place a pill or a brief message starts and ends, in hundredths of a dp (ANIM-28, ANIM-29) |
 fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
     let [events, applications, recent] = frame.pages;
     let menu_items = frame.menu.map_or(0, |menu| {
@@ -4091,10 +4160,44 @@ fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
         DailyImage::Unavailable => 2,
     });
     slots[window + 26] = revision(frame.setup_image);
-    slots[window + 27] = i32::from(frame.home_banner);
+    slots[window + 27] = i32::from(frame.banner_drawn);
     slots[window + 28] = i32::from(frame.failed.bits());
     slots[window + 29] = i32::from(frame.stopped.bits());
+    let palette = &frame.palette;
+    let presences = &frame.presences;
+    let added = [
+        argb(palette.surface_2),
+        argb(palette.on_accent),
+        argb(palette.danger),
+        argb(palette.on_danger),
+        argb(palette.switch_off),
+        tinted(palette.shadow),
+        tinted(palette.icon_ring),
+        i32::from(frame.indicator_bars[0]),
+        i32::from(frame.indicator_bars[1]),
+        i32::from(frame.indicator_bars[2]),
+        i32::from(presences.menu),
+        i32::from(presences.settings),
+        i32::from(presences.details),
+        i32::from(presences.past),
+        i32::from(presences.dialog),
+        i32::from(presences.dialog_scrim),
+        i32::from(presences.toast),
+        i32::from(presences.edit_pills),
+        i32::from(presences.close_pills),
+        i32::from(presences.banner),
+        i32::from(presences.shown),
+        i32::from(presences.menu_scale),
+        i32::from(presences.dialog_scale),
+        i32::from(presences.rise_centi_dp),
+    ];
+    slots[PALETTE_SLOTS..PALETTE_SLOTS + added.len()].copy_from_slice(&added);
     slots
+}
+
+/// A colour with its alpha, from 0 to 255, as Android's `int` ARGB.
+fn tinted((colour, alpha): (Rgb, u8)) -> i32 {
+    (argb(colour) & 0x00FF_FFFF) | i32::from(alpha) << 24
 }
 
 /// A notification menu item's code, mirrored in `HomeViews.java`: its bit in the frame's slot

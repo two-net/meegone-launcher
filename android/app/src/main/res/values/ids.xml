@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- A pill's size, kept on it for colouring it again (Pills.java). -->
+    <item name="pill_size" type="id" />
     <!-- The home views' screen-reader actions (A11Y-05). -->
     <item name="action_next_view" type="id" />
     <item name="action_previous_view" type="id" />

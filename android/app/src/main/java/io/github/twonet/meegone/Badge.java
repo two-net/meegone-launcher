@@ -6,8 +6,8 @@ import android.graphics.Rect;
 
 /**
  * The ✕ that edit mode puts on an app's icon (ADR 0014) and close mode on a Recent card (ADR
- * 0025): a disc in the surface colour with a faint ring and a cross in the text colour, at its
- * pop-in scale (ANIM-12). Each view puts it at the top-start corner of what it marks, mirrored
+ * 0025): a disc in the danger colour with the cross on it, ringed in the colour of the page
+ * under it so it stands clear of the icon (ADR 0045), at its pop-in scale (ANIM-12). Each view puts it at the top-start corner of what it marks, mirrored
  * right to left. A tap within the 48 dp square at the top-start corner of the view it is on taps
  * it, 48 dp on screen whatever the view's scale (A11Y-02).
  */
@@ -17,6 +17,8 @@ final class Badge {
     /** Half the length of each stroke of the ✕, and its width. */
     private static final float ARM_DP = 4.5f;
     private static final float STROKE_DP = 2f;
+    /** The ring in the page's colour around the disc. */
+    private static final float RING_DP = 2f;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -31,17 +33,17 @@ final class Badge {
         // A tap within this square at the view's top-start corner taps the ✕ (A11Y-02).
         targetPx = Math.round(A11y.TARGET_DP * density);
         ring.setStyle(Paint.Style.STROKE);
-        ring.setStrokeWidth(Math.max(1f, density));
+        ring.setStrokeWidth(RING_DP * density);
         cross.setStyle(Paint.Style.STROKE);
         cross.setStrokeWidth(STROKE_DP * density);
         cross.setStrokeCap(Paint.Cap.ROUND);
     }
 
-    /** The theme's colours (THEME-03). */
-    void colour(int foreground, int dim, int surface) {
-        fill.setColor(surface);
-        ring.setColor((dim & 0x00FFFFFF) | 0x66000000);
-        cross.setColor(foreground);
+    /** The theme's colours (THEME-03): {@code page} is the colour under the badge. */
+    void colour(Palette palette, int page) {
+        fill.setColor(palette.danger);
+        ring.setColor(page);
+        cross.setColor(palette.onDanger);
     }
 
     /** Draws it at {@code scale}, centred at ({@code x}, {@code y}). */
@@ -52,8 +54,8 @@ final class Badge {
         float radius = sizePx / 2f;
         canvas.save();
         canvas.scale(scale, scale, x, y);
+        canvas.drawCircle(x, y, radius + ring.getStrokeWidth() / 2f, ring);
         canvas.drawCircle(x, y, radius, fill);
-        canvas.drawCircle(x, y, radius - ring.getStrokeWidth() / 2f, ring);
         canvas.drawLine(x - armPx, y - armPx, x + armPx, y + armPx, cross);
         canvas.drawLine(x - armPx, y + armPx, x + armPx, y - armPx, cross);
         canvas.restore();

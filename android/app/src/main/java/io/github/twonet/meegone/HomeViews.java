@@ -32,6 +32,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -44,7 +45,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -247,7 +247,31 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     // Parts that stopped working (ARCH-09, ADR 0043):
     private static final int FAILED = 155; // bits at each FEATURE_*: the parts drawn no more
     private static final int STOPPED = 156; // STOPPED_* bits: where a stopped card shows
-    private static final int FRAME_SIZE = 157;
+    // The colours ADR 0045 adds, as ARGB, the last two with their alpha:
+    private static final int SURFACE_2 = 157;
+    private static final int ON_ACCENT = 158;
+    private static final int DANGER = 159;
+    private static final int ON_DANGER = 160;
+    private static final int SWITCH_OFF = 161;
+    private static final int SHADOW = 162;
+    private static final int ICON_RING = 163;
+    private static final int INDICATOR_BARS = 164; // each view's bar's opacity, 0 to 255
+    // What comes and goes over the home views, from 0 gone to 10 000 in (ANIM-25 to ANIM-30):
+    private static final int MENU_IN = 167;
+    private static final int SETTINGS_IN = 168;
+    private static final int DETAILS_IN = 169;
+    private static final int PAST_IN = 170;
+    private static final int DIALOG_IN = 171;
+    private static final int DIALOG_SCRIM_IN = 172;
+    private static final int TOAST_IN = 173;
+    private static final int EDIT_PILLS_IN = 174;
+    private static final int CLOSE_PILLS_IN = 175;
+    private static final int BANNER_IN = 176;
+    private static final int SHOWN = 177; // bits from 1 << 0 for MENU_IN: shown or coming
+    private static final int MENU_SCALE = 178; // ten-thousandths
+    private static final int DIALOG_SCALE = 179; // ten-thousandths
+    private static final int RISE = 180; // how far a pill or a message rises, in 1/100 dp
+    private static final int FRAME_SIZE = 181;
     /** The parts of MeeGone that fail on their own, as the Rust app's {@code Feature} numbers them. */
     private static final int FEATURE_APPLICATIONS = 0;
     private static final int FEATURE_EVENTS = 1;
@@ -336,6 +360,18 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private static final int[] EVENTS_MENU_ITEMS = {
         R.string.menu_dismiss, R.string.menu_notification_settings
     };
+    /** Each item's glyph, in the same orders (ADR 0045); 0 for none. */
+    private static final int[] MENU_GLYPHS = {
+        R.drawable.glyph_settings, R.drawable.glyph_image, R.drawable.glyph_edit,
+    };
+    private static final int[] APP_MENU_GLYPHS = {
+        R.drawable.glyph_info, R.drawable.glyph_trash, R.drawable.glyph_edit,
+        R.drawable.glyph_star, R.drawable.glyph_edit, R.drawable.glyph_eye_off, 0, 0, 0, 0, 0,
+        0, R.drawable.glyph_out,
+    };
+    private static final int[] EVENTS_MENU_GLYPHS = {R.drawable.glyph_x, R.drawable.glyph_bell};
+    /** Uninstall, the app menu's one item in the danger colour. */
+    private static final int APP_MENU_UNINSTALL = 1;
     private static final int SETTINGS_AT_LOCK_SCREEN_IMAGE = 2;
 
     private final int[] frame = new int[FRAME_SIZE];
@@ -382,12 +418,18 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         }
         return false;
     };
-    /** Ends edit mode (APPS-12): a flat pill at the bottom of Applications. */
+    /** Edit mode's pills at the foot of Applications (APPS-12, ADR 0045): Done ends it. */
+    private final PillBar editPills;
     private final TextView done;
-    private final GradientDrawable doneShape;
-    private final int doneMargin;
+    /** How far the pills, the banner and the indicator stay above the safe area's bottom. */
+    private final int footMargin;
+    /** How far a brief message stays above the safe area's bottom. */
+    private final int toastMargin;
     private final View[] segments = new View[VIEWS];
-    /** The view indicator (HOME-09). Screen readers skip it; {@link #status} speaks instead. */
+    /**
+     * The view indicator at the foot of the views (HOME-09, ADR 0045): a bar for each view, the
+     * nearer the view the brighter. Screen readers skip it; {@link #status} speaks instead.
+     */
     private final LinearLayout indicator;
     /**
      * Tells screen readers which view shows, e.g. "Applications, 2 of 3" (A11Y-08). It is a
@@ -400,8 +442,20 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      * in one scrolling column (ADR 0035).
      */
     private final LinearLayout settings;
-    private final TextView settingsTitle;
+    /** Back and Settings' name (ADR 0045). */
+    private final SheetHeader settingsHeader;
     private final ScrollView settingsScroll;
+    /**
+     * Settings, the image details and the past week, each sliding over the home views as it
+     * opens and closes (ANIM-26); the banner rising in at their foot (ANIM-30).
+     */
+    private final Layer settingsLayer;
+    private final Layer detailsLayer;
+    private final Layer pastLayer;
+    private final Layer bannerLayer;
+    /** Whether the details and the past week were drawn, as last applied, to free their images. */
+    private boolean detailsDrawn;
+    private boolean pastDrawn;
     /** Settings → Appearance → Theme (THEME-01). */
     private final ChoiceSettings themeSettings;
     /** Settings → Home: "Home button opens" and Wrap-around (HOME-04, HOME-06). */
@@ -431,20 +485,24 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      * The home menu (HOME-10), a card at the finger, or an app's menu (APPS-11), a card at its
      * icon: over the home views. Its items are made for the menu that opens.
      */
-    private final LinearLayout menu;
-    /** The menu's items, which scroll inside the card when they don't all fit (A11Y-04). */
-    private final LinearLayout menuList;
-    private final ScrollView menuScroll;
+    private final MenuCard menu;
     /** The cell or Events row whose menu is open, which takes screen readers' focus back. */
     private View menuOpener;
-    private final GradientDrawable menuCard;
-    private final List<TextView> menuItems = new ArrayList<>();
-    private final List<View> menuDividers = new ArrayList<>();
+    /** Where the menu grows from and shrinks towards, in its own coordinates (ANIM-25). */
+    private float menuPivotX;
+    private float menuPivotY;
+    /** A brief message, which may offer Undo (ANIM-28, ADR 0045). */
+    private final InAppToast toastView;
+    /**
+     * The scrim behind a dialog, MeeGone's own so it fades as the frame says (ANIM-27), and
+     * the dialog showing, whose card grows in as it says.
+     */
+    private final View dialogScrim;
+    private AlertDialog dialogShown;
     /** Where a cell is, for opening its menu there. */
     private final Rect anchor = new Rect();
     /** Where the open folder's icon is, in the Applications page, which its panel grows from. */
     private final Rect folderIcon = new Rect();
-    private final int indicatorMargin;
     private final int menuMargin;
     private final int touchSlop;
     /** Asks the Rust app about a finger held on empty space (HOME-10). */
@@ -487,13 +545,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private int removalsShown = -1;
     /** Whether screen readers can enter close mode, as last told, or -1 (A11Y-05). */
     private int editRecentOffered = -1;
-    /** The confirmation of the last removal from Recent, while it may still show (REC-08). */
-    private Toast removedToast;
-    /** Done's colours as drawn: the accent behind, and the background's for its text. */
-    private int doneAccent;
-    private int doneText;
-    private int donePress;
-    private int selected = -1;
+    /** The theme's colours as last applied, or null before the first frame. */
+    private Palette palette;
     private int background;
     private int surface;
     private int foreground;
@@ -578,8 +631,9 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     HomeViews(Context context) {
         super(context);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
-        indicatorMargin = dp(12);
         menuMargin = dp(16);
+        footMargin = dp(16);
+        toastMargin = dp(76);
         // Carries the screen-reader actions that switch views and open the menu (A11Y-05).
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
 
@@ -678,18 +732,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 return frame[RECENT_CLOSE] != 0;
             }
         });
-        doneMargin = dp(16);
-        done = new TextView(context);
-        done.setText(R.string.edit_done);
-        done.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        done.setGravity(Gravity.CENTER);
-        done.setMinHeight(A11y.targetPx(this));
-        done.setMinWidth(dp(120));
-        done.setPadding(dp(24), 0, dp(24), 0);
-        doneShape = new GradientDrawable();
-        doneShape.setCornerRadius(dp(24));
-        done.setOnClickListener(view -> apps.done());
-        done.setVisibility(GONE);
+        editPills = new PillBar(context);
+        done = editPills.add(R.string.edit_done, apps::done);
         // Restart MeeGone, on any card that says a part stopped working (ADR 0043).
         Runnable restart = () -> Restart.now((Activity) getContext());
         applicationsStopped = new StoppedCard(context, R.string.stopped_applications, restart);
@@ -717,7 +761,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 page.addView(searchPanel, new LayoutParams(
                         LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
                 // Over the grid's last row, which is always empty (HOME-14).
-                page.addView(done, new LayoutParams(LayoutParams.WRAP_CONTENT,
+                page.addView(editPills, new LayoutParams(LayoutParams.MATCH_PARENT,
                         LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
                 // An open folder covers both.
                 page.addView(folderPanel, new LayoutParams(
@@ -765,7 +809,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             addView(page, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         }
 
-        // Three segments in the views' order; a right-to-left layout mirrors them (L10N-02).
+        // Three bars in the views' order, at the foot; a right-to-left layout mirrors them
+        // (L10N-02).
         indicator = new LinearLayout(context);
         indicator.setOrientation(LinearLayout.HORIZONTAL);
         indicator.setAlpha(0f);
@@ -775,18 +820,16 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             GradientDrawable shape = new GradientDrawable();
             shape.setCornerRadius(dp(2));
             segment.setBackground(shape);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(24), dp(4));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(18), dp(3));
             params.setMarginStart(dp(3));
             params.setMarginEnd(dp(3));
             indicator.addView(segment, params);
             segments[i] = segment;
         }
-        LayoutParams params = new LayoutParams(
+        addView(indicator, new LayoutParams(
                 LayoutParams.WRAP_CONTENT,
                 LayoutParams.WRAP_CONTENT,
-                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        params.topMargin = indicatorMargin;
-        addView(indicator, params);
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
 
         shadow = new DragShadow(context);
         addView(shadow, new LayoutParams(
@@ -814,8 +857,11 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 toast(message);
             }
         });
-        banner.setVisibility(GONE);
-        addView(banner, new LayoutParams(
+        bannerLayer = new Layer(context);
+        bannerLayer.addView(banner, new LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        bannerLayer.setVisibility(GONE);
+        addView(bannerLayer, new LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         // In the banner's place, while Applications doesn't work (ADR 0043).
         addView(applicationsStopped, new LayoutParams(
@@ -856,9 +902,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 apply();
             }
         });
-        imageDetails.setVisibility(GONE);
-        addView(imageDetails, new LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        detailsLayer = sheet(imageDetails);
 
         settings = new LinearLayout(context);
         settings.setOrientation(LinearLayout.VERTICAL);
@@ -866,14 +910,10 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         // Touches on Settings stay there.
         settings.setClickable(true);
         A11y.notAButton(settings);
-        settings.setVisibility(GONE);
         settings.setAccessibilityPaneTitle(getResources().getString(R.string.settings_title));
-        settingsTitle = new TextView(context);
-        settingsTitle.setText(R.string.settings_title);
-        settingsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
-        settingsTitle.setAccessibilityHeading(true);
-        settings.addView(settingsTitle, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        settingsHeader = new SheetHeader(context, R.string.settings_title, false, this::goBack);
+        settings.addView(settingsHeader, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         // Settings → Applications → Hidden apps (APPS-19).
         hiddenApps = new HiddenAppsList(context, icons, (revision, index) -> {
             String message = nativeUnhide(revision, index);
@@ -1032,11 +1072,11 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         scrolls.add(settingsScroll);
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        scrollParams.topMargin = dp(24);
+        scrollParams.topMargin = dp(8);
         scrollParams.setMarginStart(dp(16));
         scrollParams.setMarginEnd(dp(16));
         settings.addView(settingsScroll, scrollParams);
-        addView(settings, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        settingsLayer = sheet(settings);
 
         // Above Settings and the details screen, which open it (ADR 0032).
         pastImages = new PastImages(context, new PastImages.Listener() {
@@ -1066,9 +1106,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 toast(message);
             }
         });
-        pastImages.setVisibility(GONE);
-        addView(pastImages, new LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        pastLayer = sheet(pastImages);
 
         // Above every other screen, until setup is finished (ONB-01, ADR 0036).
         setup = new SetupScreens(context, new SetupScreens.Listener() {
@@ -1122,34 +1160,61 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         scrolls.add(setup);
         addView(setup, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        menu = new LinearLayout(context);
-        menu.setOrientation(LinearLayout.VERTICAL);
-        menuCard = new GradientDrawable();
-        menuCard.setCornerRadius(dp(16));
-        menu.setBackground(menuCard);
-        menu.setClipToOutline(true);
-        menu.setElevation(dp(8));
-        menu.setVisibility(GONE);
-        // Touches on the card, between its items, stay there: none reaches an icon behind it.
-        menu.setClickable(true);
-        A11y.notAButton(menu);
-        // A long app menu in a short window, or at a large font size, scrolls (A11Y-04).
-        menuList = new LinearLayout(context);
-        menuList.setOrientation(LinearLayout.VERTICAL);
-        menuList.setPadding(0, dp(8), 0, dp(8));
-        menuScroll = new Scroll(context);
-        menuScroll.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
-        menuScroll.addView(menuList, new ScrollView.LayoutParams(
-                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-        scrolls.add(menuScroll);
-        menu.addView(menuScroll, new LinearLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        menu = new MenuCard(context);
+        scrolls.add(menu.scroll());
         // Placed from the left whatever the layout direction; placeMenu mirrors it.
         addView(menu, new LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT));
 
+        // Over the menu and every screen: it may say what one of them did.
+        toastView = new InAppToast(context, new InAppToast.Listener() {
+            @Override
+            public void shown(boolean shown) {
+                nativeToastShown(shown);
+                apply();
+            }
+
+            @Override
+            public long hold(boolean withAction) {
+                return nativeHold(withAction);
+            }
+
+            @Override
+            public void announce(CharSequence text) {
+                HomeViews.this.announce(text.toString());
+            }
+        });
+        addView(toastView, new LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        // Behind a dialog, which is a window of its own over all of this.
+        dialogScrim = new View(context);
+        dialogScrim.setBackgroundColor(Color.BLACK);
+        dialogScrim.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        dialogScrim.setVisibility(GONE);
+        addView(dialogScrim, new LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
         // Over everything, in the theme's accent once the first frame says it (A11Y-06).
         ring = FocusRing.attach(this);
+    }
+
+    /**
+     * {@code content} in a layer of its own that slides over the home views from the end edge
+     * as it opens and back as it closes (ANIM-26). The layer comes and goes; the content stays.
+     */
+    private Layer sheet(View content) {
+        Layer layer = new Layer(getContext());
+        layer.addView(content, new LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        layer.setVisibility(GONE);
+        addView(layer, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        return layer;
+    }
+
+    /** A screen's own Back was tapped: the same as the system's (HOME-08). */
+    private void goBack() {
+        back.run();
     }
 
     /** MeeGone came to the foreground; another activity may have moved the carousel. */
@@ -1208,20 +1273,26 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         folderPanel.setSafeArea(safe);
         // Only search's results make room for the keyboard (ADR 0016).
         searchPanel.setInsets(safe, keyboardHeight(insets));
-        LayoutParams doneParams = (LayoutParams) done.getLayoutParams();
-        if (doneParams.bottomMargin != safe.bottom + doneMargin) {
-            doneParams.bottomMargin = safe.bottom + doneMargin;
-            done.setLayoutParams(doneParams);
+        // Applications' page takes no padding: its pills stay above the safe area themselves.
+        LayoutParams pillParams = (LayoutParams) editPills.getLayoutParams();
+        if (pillParams.bottomMargin != safe.bottom + footMargin) {
+            pillParams.bottomMargin = safe.bottom + footMargin;
+            editPills.setLayoutParams(pillParams);
         }
+        LayoutParams toastParams = (LayoutParams) toastView.getLayoutParams();
+        int toastSide = dp(20);
+        toastParams.setMargins(safe.left + toastSide, 0, safe.right + toastSide,
+                safe.bottom + toastMargin);
+        toastView.setLayoutParams(toastParams);
         settings.setPadding(safe.left, safe.top, safe.right, safe.bottom);
         imageDetails.setPadding(safe.left, safe.top, safe.right, safe.bottom);
         pastImages.setPadding(safe.left, safe.top, safe.right, safe.bottom);
         setup.setPadding(safe.left, safe.top, safe.right, safe.bottom);
-        LayoutParams bannerParams = (LayoutParams) banner.getLayoutParams();
-        int bannerGap = dp(16);
+        LayoutParams bannerParams = (LayoutParams) bannerLayer.getLayoutParams();
+        int bannerGap = dp(12);
         bannerParams.setMargins(safe.left + bannerGap, 0, safe.right + bannerGap,
-                safe.bottom + bannerGap);
-        banner.setLayoutParams(bannerParams);
+                safe.bottom + footMargin);
+        bannerLayer.setLayoutParams(bannerParams);
         LayoutParams stoppedParams = (LayoutParams) applicationsStopped.getLayoutParams();
         stoppedParams.setMargins(safe.left + bannerGap, 0, safe.right + bannerGap,
                 safe.bottom + bannerGap);
@@ -1230,11 +1301,11 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             recentList.viewport(getHeight() - safe.top - safe.bottom);
         }
         LayoutParams params = (LayoutParams) indicator.getLayoutParams();
-        if (params.topMargin != safe.top + indicatorMargin) {
-            params.topMargin = safe.top + indicatorMargin;
+        if (params.bottomMargin != safe.bottom + footMargin) {
+            params.bottomMargin = safe.bottom + footMargin;
             indicator.setLayoutParams(params);
         }
-        if (menu.getVisibility() == VISIBLE) {
+        if (menuOpen()) {
             placeMenu();
         }
         return super.onApplyWindowInsets(insets);
@@ -1314,7 +1385,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
         // An app's menu stays at its icon, wherever the grid has just laid it out (COMP-03).
-        if (menu.getVisibility() == VISIBLE) {
+        if (menuOpen()) {
             placeMenu();
         }
     }
@@ -1738,38 +1809,43 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             setBackgroundColor(background);
             matchSystemBars(background);
         }
-        boolean coloursChanged = frame[FOREGROUND] != foreground || frame[DIM] != dim
-                || frame[SURFACE] != surface;
-        if (coloursChanged) {
+        Palette colours = new Palette(frame[BACKGROUND], frame[SURFACE], frame[SURFACE_2],
+                frame[FOREGROUND], frame[DIM], frame[DIVIDER], frame[ACCENT], frame[ON_ACCENT],
+                frame[DANGER], frame[ON_DANGER], frame[SWITCH_OFF], frame[SHADOW],
+                frame[ICON_RING], frame[SCRIM]);
+        if (!colours.equals(palette)) {
+            palette = colours;
             foreground = frame[FOREGROUND];
             dim = frame[DIM];
             surface = frame[SURFACE];
             settings.setBackgroundColor(surface);
-            settingsTitle.setTextColor(foreground);
-            menuCard.setColor(surface);
-            colourMenu();
+            settingsHeader.colour(palette);
+            menu.colour(palette);
+            editPills.colour(palette);
+            toastView.colour(palette);
             for (ScrollView scroll : scrolls) {
                 Themed.scrolling(scroll, dim);
             }
-        }
-        if (coloursChanged || frame[INDICATOR_SELECTED] != selected) {
-            selected = frame[INDICATOR_SELECTED];
-            for (int i = 0; i < VIEWS; i++) {
-                ((GradientDrawable) segments[i].getBackground())
-                        .setColor(i == selected ? foreground : dim);
+            for (View segment : segments) {
+                ((GradientDrawable) segment.getBackground()).setColor(foreground);
             }
         }
+        // Each bar of the indicator is the brighter the nearer its view (HOME-09).
+        for (int i = 0; i < VIEWS; i++) {
+            segments[i].setAlpha(frame[INDICATOR_BARS + i] / 255f);
+        }
+        applyPresences();
         int current = frame[CURRENT];
         boolean applications = current == APPLICATIONS;
         int pressedSurface = frame[PRESSED_SURFACE];
         apps.apply(frame[APPS_REVISION], frame[APPS_SCROLL], frame[APPS_COLUMNS],
                 frame[APPS_ROWS],
                 applications && pressedSurface == AppsGrid.GRID ? frame[PRESSED] : -1,
-                frame[PRESS_SCALE], foreground, dim, frame[ACCENT], surface);
+                frame[PRESS_SCALE], palette);
         folderApps.apply(frame[FOLDER_REVISION], frame[FOLDER_SCROLL], FOLDER_COLUMNS,
                 frame[FOLDER_ROWS],
                 applications && pressedSurface == AppsGrid.FOLDER ? frame[PRESSED] : -1,
-                frame[PRESS_SCALE], foreground, dim, frame[ACCENT], surface);
+                frame[PRESS_SCALE], palette);
         apps.move(frame[APPEAR_SCALE], frame[APPEAR_ALPHA], frame[LEAVE_SCALE],
                 frame[LEAVE_ALPHA], frame[SHIFT]);
         folderApps.move(frame[APPEAR_SCALE], frame[APPEAR_ALPHA], frame[LEAVE_SCALE],
@@ -1780,7 +1856,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         folderApps.edit(frame[EDITING] != 0, frame[EDIT_SCALE], 0, frame, BADGES, BADGE_ROWS);
         applyFolder();
         applySearch(applications);
-        applyDone();
+        applyPills();
         if (current != announced) {
             announced = current;
             // A view's element or a key that switched reads the new view's element instead.
@@ -1962,7 +2038,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         results.apply(frame[RESULTS_REVISION], frame[RESULTS_SCROLL], frame[APPS_COLUMNS],
                 frame[RESULTS_ROWS],
                 applications && frame[PRESSED_SURFACE] == AppsGrid.SEARCH ? frame[PRESSED] : -1,
-                frame[PRESS_SCALE], foreground, dim, frame[ACCENT], surface);
+                frame[PRESS_SCALE], palette);
         results.move(frame[APPEAR_SCALE], frame[APPEAR_ALPHA], frame[LEAVE_SCALE],
                 frame[LEAVE_ALPHA], frame[SHIFT]);
         apps.setTranslationY(resultsShown ? 0 : reveal);
@@ -2000,15 +2076,13 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      * Shows {@code problem}, a {@link Problems} code from the Rust app, briefly in the device's
      * language (L10N-01); nothing for null.
      */
-    private void toast(String problem) {
+    void toast(String problem) {
         say(Problems.text(getResources(), problem));
     }
 
-    /** Shows {@code text} briefly; nothing for null. */
+    /** Shows {@code text} briefly; nothing for null (ANIM-28). */
     private void say(String text) {
-        if (text != null) {
-            Toast.makeText(getContext(), text, Toast.LENGTH_SHORT).show();
-        }
+        toastView.show(text);
     }
 
     /**
@@ -2069,7 +2143,14 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .create();
-        dialog.setOnDismissListener(shown -> {
+        renameDialog = dialog;
+        renameField = field;
+        renameLight = light;
+        dialog.getWindow().setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        // Laid out as the device's light or dark dialogs, matched to MeeGone's theme, and drawn
+        // in MeeGone's colours (THEME-03, A11Y-03).
+        showDialog(dialog, () -> {
             // Dismissed by the user, not by OK or by the Rust app.
             if (renameDialog == dialog) {
                 renameDialog = null;
@@ -2077,15 +2158,6 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 apply();
             }
         });
-        renameDialog = dialog;
-        renameField = field;
-        renameLight = light;
-        dialog.getWindow().setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-        Dialogs.show(dialog);
-        // Laid out as the device's light or dark dialogs, matched to MeeGone's theme, and drawn
-        // in MeeGone's colours (THEME-03, A11Y-03).
-        Dialogs.colour(dialog, surface, foreground, dim, frame[ACCENT], frame[SCRIM]);
         Dialogs.colourField(field, foreground, dim, frame[ACCENT]);
         field.requestFocus();
     }
@@ -2119,15 +2191,13 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     }
 
     /**
-     * Done fades in and out with edit mode (ANIM-12). It is in the accent colour with the
-     * background colour's text, and can be tapped, or found by screen readers, only while edit
-     * mode is on.
+     * Edit mode's pills rise in and sink away with it (ANIM-29): Done, the background's colour
+     * on the text colour. They can be tapped, or found by screen readers, only while edit mode
+     * is on.
      */
-    private void applyDone() {
-        float alpha = frame[EDIT_PROGRESS] / 10_000f;
-        done.setVisibility(alpha > 0f ? VISIBLE : GONE);
-        done.setAlpha(alpha);
+    private void applyPills() {
         boolean on = frame[EDITING] != 0;
+        editPills.present(frame[EDIT_PILLS_IN], shown(EDIT_PILLS_IN), frame[RISE]);
         done.setEnabled(on);
         // Under an open folder's scrim, screen readers skip it, as they skip the grid.
         boolean covered = frame[FOLDER] >= 0 && frame[FOLDER_OPEN] != 0;
@@ -2136,16 +2206,57 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 : IMPORTANT_FOR_ACCESSIBILITY_NO);
         // Nor is it a keyboard's stop there (A11Y-06).
         done.setFocusable(on && !covered);
-        if (frame[ACCENT] != doneAccent || background != doneText || foreground != donePress) {
-            doneAccent = frame[ACCENT];
-            doneText = background;
-            donePress = foreground;
-            doneShape.setColor(doneAccent);
-            // The theme's press, as everywhere else: it darkens the accent in Light and
-            // lightens it in Dark, so Done's text keeps its contrast (A11Y-03).
-            done.setBackground(new RippleDrawable(SettingsRows.pressed(foreground), doneShape,
-                    null));
-            done.setTextColor(background);
+    }
+
+    /** Whether what comes and goes at {@code slot}, from MENU_IN on, shows or is coming. */
+    private boolean shown(int slot) {
+        return (frame[SHOWN] & (1 << (slot - MENU_IN))) != 0;
+    }
+
+    /**
+     * What comes and goes over the home views, as the frame says (ADR 0045): the screens that
+     * slide over them, a brief message, the banner, a dialog's scrim and card, and the
+     * indicator lifted above whatever is at the foot.
+     */
+    private void applyPresences() {
+        boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+        int width = getWidth();
+        Layer[] sheets = {settingsLayer, detailsLayer, pastLayer};
+        int[] slots = {SETTINGS_IN, DETAILS_IN, PAST_IN};
+        for (int i = 0; i < sheets.length; i++) {
+            if (sheets[i].present(frame[slots[i]], shown(slots[i]))) {
+                // From the end edge: the right, or the left right to left (L10N-02).
+                float away = (1f - frame[slots[i]] / 10_000f) * width;
+                sheets[i].setTranslationX(rtl ? -away : away);
+            }
+        }
+        toastView.present(frame[TOAST_IN], shown(TOAST_IN), frame[RISE]);
+        if (bannerLayer.present(frame[HOME_BANNER] != 0 ? frame[BANNER_IN] : 0,
+                frame[HOME_BANNER] != 0 && shown(BANNER_IN))) {
+            // It rises from below the screen's foot.
+            float below = bannerLayer.getHeight() + safe.bottom + footMargin;
+            bannerLayer.setTranslationY((1f - frame[BANNER_IN] / 10_000f) * below);
+            bannerLayer.setAlpha(Layer.opacity(frame[BANNER_IN]));
+        }
+        // The indicator stays clear of the pills and the banner at the foot.
+        float lifted = 0;
+        if (editPills.getVisibility() == VISIBLE) {
+            lifted = Math.max(lifted, editPills.getHeight() * Layer.opacity(frame[EDIT_PILLS_IN]));
+        }
+        if (bannerLayer.getVisibility() == VISIBLE) {
+            lifted = Math.max(lifted, bannerLayer.getHeight() * Layer.opacity(frame[BANNER_IN]));
+        }
+        indicator.setTranslationY(-lifted);
+        // A dialog's scrim fades in and out behind it, and its card grows in (ANIM-27).
+        boolean scrimShown = shown(DIALOG_SCRIM_IN);
+        dialogScrim.setVisibility(scrimShown || frame[DIALOG_SCRIM_IN] > 0 ? VISIBLE : GONE);
+        dialogScrim.setAlpha(frame[SCRIM] / 255f * Layer.opacity(frame[DIALOG_SCRIM_IN]));
+        Window window = dialogShown != null ? dialogShown.getWindow() : null;
+        if (window != null) {
+            View card = window.getDecorView();
+            card.setAlpha(Layer.opacity(frame[DIALOG_IN]));
+            card.setScaleX(frame[DIALOG_SCALE] / 10_000f);
+            card.setScaleY(frame[DIALOG_SCALE] / 10_000f);
         }
     }
 
@@ -2214,16 +2325,19 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private void applyImageDetails() {
         if (frame[IMAGE_DETAILS] != imageDetailsShown) {
             imageDetailsShown = frame[IMAGE_DETAILS];
-            imageDetails.setVisibility(imageDetailsShown != 0 ? VISIBLE : GONE);
             if (imageDetailsShown != 0) {
                 imageDetails.opened();
             } else {
-                // Its image is decoded again when it opens (PERF-07).
-                imageDetails.closed();
                 imageDetailsRead = -1;
             }
             coverLayers();
         }
+        // Its image goes once it has slid away, and is decoded again when it opens (PERF-07).
+        boolean drawn = detailsLayer.getVisibility() == VISIBLE;
+        if (detailsDrawn && !drawn && imageDetailsShown == 0) {
+            imageDetails.closed();
+        }
+        detailsDrawn = drawn;
         applyImageStatus();
         if (imageDetailsShown == 0) {
             return;
@@ -2244,15 +2358,19 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private void applyPastImages() {
         if (frame[PAST_IMAGES] != pastImagesShown) {
             pastImagesShown = frame[PAST_IMAGES];
-            pastImages.setVisibility(pastImagesShown != 0 ? VISIBLE : GONE);
             if (pastImagesShown != 0) {
                 pastImages.opened();
             } else {
-                pastImages.closed();
                 pastImagesRead = -1;
             }
             coverLayers();
         }
+        // Their previews go once it has slid away.
+        boolean drawn = pastLayer.getVisibility() == VISIBLE;
+        if (pastDrawn && !drawn && pastImagesShown == 0) {
+            pastImages.closed();
+        }
+        pastDrawn = drawn;
         if (pastImagesShown == 0) {
             return;
         }
@@ -2442,12 +2560,10 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
 
     /** The banner offering to make MeeGone the default home app, while it shows (ONB-04). */
     private void applyBanner() {
-        if (frame[HOME_BANNER] != bannerShown) {
-            bannerShown = frame[HOME_BANNER];
-            banner.setVisibility(bannerShown != 0 ? VISIBLE : GONE);
-        }
+        // It rises in and sinks away as the frame says (ANIM-30), in applyPresences.
+        bannerShown = frame[HOME_BANNER];
         if (bannerShown != 0) {
-            banner.colour(foreground, dim, surface, frame[ACCENT]);
+            banner.colour(palette);
         }
     }
 
@@ -2456,7 +2572,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      * the home views.
      */
     private boolean onBanner(float x, float y) {
-        return on(banner, x, y) || on(applicationsStopped, x, y);
+        return on(bannerLayer, x, y) || on(applicationsStopped, x, y);
     }
 
     /** Whether {@code view}, a child of this one, shows at {@code (x, y)}. */
@@ -2489,7 +2605,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private void applyRecent() {
         int mode = frame[RECENT];
         recentList.show(mode);
-        recentList.colour(foreground, dim, surface, frame[ACCENT], frame[DIVIDER]);
+        recentList.colour(palette);
         // Where each card is drawn, before the pinch lets go and the columns change (ANIM-17).
         recentList.reflow(frame[RECENT_REFLOW] & 0xFFFF_FFFFL);
         recentList.pinch(frame[RECENT_SCALE] / 10_000f, frame[RECENT_PIVOT_X],
@@ -2527,11 +2643,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                     : getResources().getString(R.string.recent_removed));
             return;
         }
-        if (removedToast != null) {
-            removedToast.cancel();
-        }
-        removedToast = Toast.makeText(getContext(), R.string.recent_removed, Toast.LENGTH_SHORT);
-        removedToast.show();
+        toastView.show(getResources().getString(R.string.recent_removed));
     }
 
     /**
@@ -2637,7 +2749,6 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private void applySettings() {
         if (frame[SETTINGS] != settingsShown) {
             settingsShown = frame[SETTINGS];
-            settings.setVisibility(settingsShown != 0 ? VISIBLE : GONE);
             coverLayers();
             if (settingsShown == 0) {
                 closeSettingsDialog();
@@ -2782,13 +2893,32 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private void showSettingsDialog(AlertDialog dialog) {
         closeSettingsDialog();
         settingsDialog = dialog;
-        dialog.setOnDismissListener(shown -> {
+        showDialog(dialog, () -> {
             if (settingsDialog == dialog) {
                 settingsDialog = null;
             }
         });
+    }
+
+    /**
+     * Shows {@code dialog} in MeeGone's colours, over its own scrim, its card growing in as the
+     * frame says (ANIM-27). {@code dismissed} runs when it goes, by any way.
+     */
+    private void showDialog(AlertDialog dialog, Runnable dismissed) {
+        dialog.setOnDismissListener(shown -> {
+            dismissed.run();
+            if (dialogShown == dialog) {
+                dialogShown = null;
+                nativeDialogShown(false);
+                apply();
+            }
+        });
+        dialogShown = dialog;
+        nativeDialogShown(true);
         Dialogs.show(dialog);
-        Dialogs.colour(dialog, surface, foreground, dim, frame[ACCENT], frame[SCRIM]);
+        Dialogs.colour(dialog, palette);
+        // Drawn from the next frame: this may be in the middle of drawing one.
+        post(this::apply);
     }
 
     /** Closes the dialog over Settings, as when Settings closes. */
@@ -2995,9 +3125,9 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 menuOpener = eventsList.rowAt(eventsRow);
             }
             coverLayers();
-            if (!wasOpen && menuOpen() && !menuItems.isEmpty()) {
+            if (!wasOpen && menuOpen() && !menu.isEmpty()) {
                 // A screen reader moves to the first item (A11Y-05).
-                TextView first = menuItems.get(0);
+                View first = menu.first();
                 menu.post(() -> first.performAccessibilityAction(
                         AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null));
             }
@@ -3007,22 +3137,23 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 menuOpener = null;
             }
         }
+        // It stays where it opened as it leaves, shrinking towards the same place (ANIM-25).
         if (menuOpen()) {
             menu.setVisibility(VISIBLE);
             placeMenu();
-        } else {
-            menu.setVisibility(GONE);
         }
+        menu.present(frame[MENU_IN], shown(MENU_IN), frame[MENU_SCALE], menuPivotX,
+                menuPivotY);
     }
 
     /** The home menu's items, as bits {@code 1 << item} (HOME-10). */
     private void fillHomeMenu(int items) {
-        clearMenu();
+        menu.clear();
         menu.setAccessibilityPaneTitle(getResources().getString(R.string.home_menu));
         for (int i = 0; i < MENU_ITEMS.length; i++) {
             if ((items & (1 << i)) != 0) {
                 int index = i;
-                addMenuItem(getResources().getText(MENU_ITEMS[i]), view -> {
+                menu.add(MENU_GLYPHS[i], getResources().getText(MENU_ITEMS[i]), false, view -> {
                     nativeMenu(index);
                     apply();
                 });
@@ -3038,7 +3169,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      * pane title names the app or the folder.
      */
     private void fillAppMenu(int revision) {
-        clearMenu();
+        menu.clear();
         String app = menuGrid().label(frame[APP_MENU]);
         menu.setAccessibilityPaneTitle(app != null
                 ? getResources().getString(R.string.app_menu, app)
@@ -3053,7 +3184,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             if (kind == APP_MENU_SHORTCUT) {
                 text = name;
                 if (!divided && i > 0) {
-                    addMenuDivider();
+                    menu.divider();
                 }
                 divided = true;
             } else if (kind == APP_MENU_MAKE_FOLDER) {
@@ -3071,7 +3202,9 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 continue;
             }
             int index = i;
-            addMenuItem(text, view -> chooseAppMenuItem(revision, index, kind));
+            int glyph = kind >= 0 && kind < APP_MENU_GLYPHS.length ? APP_MENU_GLYPHS[kind] : 0;
+            menu.add(glyph, text, kind == APP_MENU_UNINSTALL,
+                    view -> chooseAppMenuItem(revision, index, kind));
         }
         colourMenu();
     }
@@ -3081,7 +3214,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      * cleared, then Notification settings. Its pane title names the app on {@code row}.
      */
     private void fillEventsMenu(int items, int row) {
-        clearMenu();
+        menu.clear();
         String app = eventsList.label(row);
         menu.setAccessibilityPaneTitle(app != null
                 ? getResources().getString(R.string.app_menu, app)
@@ -3089,7 +3222,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         for (int i = 0; i < EVENTS_MENU_ITEMS.length; i++) {
             if ((items & (1 << i)) != 0) {
                 int item = i;
-                addMenuItem(getResources().getText(EVENTS_MENU_ITEMS[i]), view -> {
+                menu.add(EVENTS_MENU_GLYPHS[i], getResources().getText(EVENTS_MENU_ITEMS[i]),
+                        false, view -> {
                     String message = nativeEventsMenuChosen(item);
                     apply();
                     toast(message);
@@ -3154,50 +3288,10 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         }
     }
 
-    private void clearMenu() {
-        menuList.removeAllViews();
-        menuScroll.scrollTo(0, 0);
-        menuItems.clear();
-        menuDividers.clear();
-    }
-
-    /** One item: 16 sp on one line, at least 48 dp tall (A11Y-02) and 200 dp wide. */
-    private void addMenuItem(CharSequence text, OnClickListener chosen) {
-        TextView item = new TextView(getContext());
-        item.setText(text);
-        item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        item.setSingleLine(true);
-        item.setEllipsize(TextUtils.TruncateAt.END);
-        item.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        item.setMinHeight(A11y.targetPx(this));
-        item.setMinWidth(dp(200));
-        item.setPaddingRelative(dp(24), 0, dp(24), 0);
-        item.setOnClickListener(chosen);
-        menuList.addView(item, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        menuItems.add(item);
-    }
-
-    /** A thin line between an app menu's own items and its shortcuts. */
-    private void addMenuDivider() {
-        View divider = new View(getContext());
-        divider.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
-        params.topMargin = dp(8);
-        params.bottomMargin = dp(8);
-        menuList.addView(divider, params);
-        menuDividers.add(divider);
-    }
-
-    /** The menu's items in the theme's text colour, with a light wash when pressed. */
+    /** The menu's items in the theme's colours, once they are made (THEME-03). */
     private void colourMenu() {
-        for (TextView item : menuItems) {
-            item.setTextColor(foreground);
-            item.setBackground(SettingsRows.ripple(foreground));
-        }
-        for (View divider : menuDividers) {
-            divider.setBackgroundColor(frame[DIVIDER]);
+        if (palette != null) {
+            menu.colour(palette);
         }
     }
 
@@ -3213,31 +3307,45 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         int top = safe.top + menuMargin;
         int right = getWidth() - safe.right - menuMargin;
         int bottom = getHeight() - safe.bottom - menuMargin;
-        menu.measure(
-                MeasureSpec.makeMeasureSpec(Math.max(0, right - left), MeasureSpec.AT_MOST),
-                MeasureSpec.makeMeasureSpec(Math.max(0, bottom - top), MeasureSpec.AT_MOST));
+        menu.measureWithin(Math.max(0, right - left), Math.max(0, bottom - top));
         int menuWidth = menu.getMeasuredWidth();
         int menuHeight = menu.getMeasuredHeight();
         boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+        // A gap between the menu and what it is for, as the card's shadow needs.
+        int gap = dp(10);
         float x;
         float y;
+        // Where it grows from: the item's edge nearest it, or the finger.
+        float fromX;
+        float fromY;
         boolean atItem = frame[MENU] == 0 && (frame[EVENTS_MENU] != 0
                 ? eventsRowBounds(frame[EVENTS_MENU_ROW], anchor)
                 : appCellBounds(frame[APP_MENU], anchor));
         if (atItem) {
             x = rtl ? anchor.right - menuWidth : anchor.left;
-            y = anchor.bottom + menuHeight <= bottom ? anchor.bottom : anchor.top - menuHeight;
+            boolean below = anchor.bottom + gap + menuHeight <= bottom;
+            y = below ? anchor.bottom + gap : anchor.top - gap - menuHeight;
+            fromX = anchor.exactCenterX();
+            fromY = below ? anchor.bottom : anchor.top;
         } else if (frame[MENU] != 0 && frame[MENU_X] >= 0 && frame[MENU_Y] >= 0) {
             int anchorX = frame[MENU_X];
             int anchorY = frame[MENU_Y];
             x = rtl ? anchorX - menuWidth : anchorX;
-            y = anchorY + menuHeight <= bottom ? anchorY : anchorY - menuHeight;
+            y = anchorY + menuHeight <= bottom ? anchorY : anchorY - gap - menuHeight;
+            fromX = anchorX;
+            fromY = anchorY;
         } else {
             x = (left + right - menuWidth) / 2f;
             y = (top + bottom - menuHeight) / 2f;
+            fromX = x + menuWidth / 2f;
+            fromY = y + menuHeight / 2f;
         }
-        menu.setTranslationX(within(x, left, right - menuWidth));
-        menu.setTranslationY(within(y, top, bottom - menuHeight));
+        x = within(x, left, right - menuWidth);
+        y = within(y, top, bottom - menuHeight);
+        menu.setTranslationX(x);
+        menu.setTranslationY(y);
+        menuPivotX = within(fromX - x, 0, menuWidth);
+        menuPivotY = within(fromY - y, 0, menuHeight);
     }
 
     /** The grid of the cell the menu is open at: the Applications grid's or the folder's. */
@@ -3926,7 +4034,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         } else if (frame[SETUP_STEP] >= 0) {
             return setup;
         } else if (menuOpen()) {
-            return menuScroll;
+            return menu.scroll();
         } else if (frame[FOLDER] >= 0) {
             return folderApps;
         } else if ((frame[SEARCH] & SEARCH_RESULTS) != 0) {
@@ -4283,6 +4391,15 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
 
     /** A new thumbnail is about to fade in over the card's old one (ANIM-22). */
     private native void nativeNewImageShown();
+
+    /** One of MeeGone's dialogs shows, or it went: its scrim and card follow (ANIM-27). */
+    private native void nativeDialogShown(boolean shown);
+
+    /** A brief message shows, or its time is up: it rises in or sinks away (ANIM-28). */
+    private native void nativeToastShown(boolean shown);
+
+    /** How long a brief message holds at least, in ms: longer with Undo (ANIM-28, APPS-14). */
+    private native long nativeHold(boolean undo);
 
     /**
      * "Show card in Events" was switched (EVT-12). Returns null, or a short message to show when

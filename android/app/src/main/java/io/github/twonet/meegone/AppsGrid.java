@@ -9,7 +9,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.accessibility.AccessibilityEvent;
-import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -140,10 +139,8 @@ final class AppsGrid extends Scroll {
     private AppCell hovered;
     /** The folder taking in a dropped app, or null (ANIM-14). */
     private AppCell merging;
-    private int foreground;
-    private int dim;
-    private int accent;
-    private int plate;
+    /** The theme's colours as last applied, or null before the first frame. */
+    private Palette palette;
     /** Edit mode as the frame says, and every cell's scale (APPS-12, ANIM-12). */
     private boolean editing;
     private float editScale = 1f;
@@ -273,21 +270,16 @@ final class AppsGrid extends Scroll {
 
     /**
      * Draws the frame's slots for this grid. {@code pressedCell} is -1 unless a cell of it is
-     * pressed, and {@code pressScale} its icon scale in ten-thousandths. {@code accent} colours
-     * the dot of a new app (APPS-07), and {@code plate} the ✕ badges (APPS-12) and folders'
-     * icons (FOLD-02).
+     * pressed, and {@code pressScale} its icon scale in ten-thousandths. The accent colours
+     * the dot of a new app (APPS-07), and the danger colour the ✕ badges (APPS-12).
      */
     void apply(int cellsRevision, int scrollPx, int columns, int rows, int pressedCell,
-            int pressScale, int foreground, int dim, int accent, int plate) {
-        if (foreground != this.foreground || dim != this.dim || accent != this.accent
-                || plate != this.plate) {
-            this.foreground = foreground;
-            this.dim = dim;
-            this.accent = accent;
-            this.plate = plate;
-            Themed.scrolling(this, dim);
+            int pressScale, Palette palette) {
+        if (!palette.equals(this.palette)) {
+            this.palette = palette;
+            Themed.scrolling(this, palette.dim);
             for (int i = 0; i < cells.getChildCount(); i++) {
-                ((AppCell) cells.getChildAt(i)).setColours(foreground, dim, accent, plate);
+                ((AppCell) cells.getChildAt(i)).setColours(palette, page());
             }
         }
         if (!loaded || cellsRevision != revision) {
@@ -302,6 +294,11 @@ final class AppsGrid extends Scroll {
         }
         follow(scrollPx);
         press(pressedCell, pressScale / WHOLE);
+    }
+
+    /** The colour under the cells: an open folder's panel's, or the page's. */
+    private int page() {
+        return surface == FOLDER ? palette.surface : palette.background;
     }
 
     /**
@@ -384,7 +381,9 @@ final class AppsGrid extends Scroll {
                 fromY[i] = drawn ? cell.getTop() + cell.motionY() : Float.NaN;
             } else {
                 AppCell cell = new AppCell(getContext(), this);
-                cell.setColours(foreground, dim, accent, plate);
+                if (palette != null) {
+                    cell.setColours(palette, page());
+                }
                 shown.add(cell);
                 fromX[i] = Float.NaN;
                 fromY[i] = Float.NaN;
@@ -706,11 +705,13 @@ final class AppsGrid extends Scroll {
         toast(message);
     }
 
-    /** Shows {@code problem}, a {@link Problems} code, briefly; nothing for null (L10N-01). */
+    /**
+     * Shows {@code problem}, a {@link Problems} code, briefly, as the home views show every
+     * message (ANIM-28); nothing for null (L10N-01).
+     */
     private void toast(String problem) {
-        String text = Problems.text(getResources(), problem);
-        if (text != null) {
-            Toast.makeText(getContext(), text, Toast.LENGTH_SHORT).show();
+        if (screen instanceof HomeViews) {
+            ((HomeViews) screen).toast(problem);
         }
     }
 

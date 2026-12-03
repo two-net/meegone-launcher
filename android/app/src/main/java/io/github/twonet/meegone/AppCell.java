@@ -348,18 +348,18 @@ final class AppCell extends View implements Audited {
     }
 
     /**
-     * The theme's text, placeholder, new-app dot and surface colours, as opaque ARGB. The ✕ is
-     * a surface disc with a faint ring and a cross in the text colour.
+     * The theme's colours (THEME-03): the text, placeholder, new-app dot and surface colours.
+     * The ✕ is a disc in the danger colour, ringed in {@code page}, the colour under the cell.
      */
-    void setColours(int foreground, int dim, int accent, int surface) {
-        labelColour = foreground;
-        dotColour = accent;
-        dimColour = dim;
-        folderFill.setColor(surface);
-        folderRing.setColor((dim & 0x00FFFFFF) | 0x40000000);
+    void setColours(Palette palette, int page) {
+        labelColour = palette.foreground;
+        dotColour = palette.accent;
+        dimColour = palette.dim;
+        folderFill.setColor(palette.surface);
+        folderRing.setColor((palette.dim & 0x00FFFFFF) | 0x40000000);
         // A faint plate in the secondary text colour.
-        plate.setColor((dim & 0x00FFFFFF) | 0x33000000);
-        badge.colour(foreground, dim, surface);
+        plate.setColor((palette.dim & 0x00FFFFFF) | 0x33000000);
+        badge.colour(palette, page);
         invalidate();
     }
 

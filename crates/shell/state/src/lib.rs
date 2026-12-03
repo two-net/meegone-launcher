@@ -19,6 +19,7 @@ mod home_menu;
 mod lift;
 mod mode;
 mod pinch;
+mod presence;
 mod press;
 mod recent_change;
 mod return_home;
@@ -68,6 +69,7 @@ pub use lift::{HoverState, LiftState, MergeState};
 pub use meegone_apps_state::{FOLDER_COLUMNS, GridItem, PREVIEW_APPS, preview_slot};
 /// How many rows of Recent's cards there are at most: each has its own ✕ scale in close mode,
 /// and its own progress as its cards leave (ANIM-12, ANIM-18).
+pub use meegone_core_state::motion::{TOAST_HOLD, UNDO_HOLD};
 pub use meegone_recent_state::MAX_ROWS as RECENT_ROWS;
 pub use meegone_settings_state::SettingsGroup;
 use mode::Mode;
@@ -77,6 +79,8 @@ pub use shared::Shared;
 const _: () = assert!(RECENT_ROWS <= BADGE_ROWS);
 use pinch::{Ended, PinchMotion};
 pub use pinch::{PinchEvent, PinchKind, PinchState};
+use presence::{PresenceMotions, Shown};
+pub use presence::{PresenceState, Presences};
 use press::Press;
 pub use press::PressState;
 use recent_change::RecentChange;
@@ -223,6 +227,9 @@ pub struct ShellState {
     /// Why the last app tapped in a failed Applications' last grid didn't open, or `None` if
     /// it did (REL-01, ADR 0043). While Applications works, it says this itself.
     pub launch_problem: Option<Problem>,
+    /// What comes and goes over the home views, as it is drawn: menus, the screens that slide
+    /// over them, a dialog, a brief message, the pills at their foot and the banner (ADR 0045).
+    pub presences: Presences,
 }
 
 impl ShellState {
@@ -375,6 +382,11 @@ pub enum ShellIntent {
     /// The date, the time, the time zone, the 12- or 24-hour setting or the next alarm changed
     /// (EVT-01, EVT-02, L10N-03, ADR 0019).
     ClockChanged,
+    /// The host shows one of its dialogs, such as a confirmation, or it went (ANIM-27). Only
+    /// its motion follows: what the dialog asks is the host's.
+    DialogShown(bool),
+    /// The host shows a brief message, or it went, after its time (ANIM-28).
+    ToastShown(bool),
     /// The host decoded the image-of-the-day card's new thumbnail and is about to draw it over
     /// the one it showed, so the cross-fade starts (ANIM-22, ADR 0022).
     NewImageShown,
@@ -455,6 +467,14 @@ pub struct HomeShell {
     seen_rows: Vec<RowKey>,
     /// Setup's step as of the last intent, to tell when it moves on or ends (ONB-01).
     seen_setup: Option<SetupStep>,
+    /// What comes and goes over the home views (ADR 0045), and whether the host shows a
+    /// dialog or a brief message, which only it knows.
+    presences: PresenceMotions,
+    dialog_shown: bool,
+    toast_shown: bool,
+    /// The icon a dragged app was last held over long enough to make a folder, so it ticks
+    /// once (ANIM-24).
+    armed_over: Option<CellKey>,
     theme: Store<ThemeHolder>,
     apps: Store<AppsHolder>,
     events: Store<EventsHolder>,
@@ -510,6 +530,10 @@ impl HomeShell {
             seen_expanded: None,
             seen_rows: Vec::new(),
             seen_setup: None,
+            presences: PresenceMotions::default(),
+            dialog_shown: false,
+            toast_shown: false,
+            armed_over: None,
             theme: Store::new(ThemeHolder::new(
                 settings_store.clone(),
                 platform.system.clone(),
@@ -579,6 +603,11 @@ impl HomeShell {
         // A fresh install starts in setup, at Welcome (ONB-01).
         shell.seen_setup = shell.setup_step();
         shell.state.setup_open = shell.setup_shown();
+        // What shows as MeeGone starts, such as the banner, is there at once: nothing slides
+        // in (ADR 0045).
+        shell.keep_presences_in_step();
+        shell.presences.finish();
+        shell.state.presences = shell.presences.state();
         shell
     }
 
@@ -682,9 +711,25 @@ impl HomeShell {
     /// (ONB-04): Settings says so, and the views show with nothing covering them or open over
     /// them, outside edit mode, close mode and search.
     pub fn banner_shown(&self) -> bool {
-        self.settings_ready()
-            && self.settings.state().home_banner
-            && !self.applications_card_shown()
+        self.banner_offered() && self.banner_place_free()
+    }
+
+    /// Whether Settings offers the home-app banner today (ONB-04): it slides in and out as
+    /// this changes (ANIM-30).
+    fn banner_offered(&self) -> bool {
+        self.settings_ready() && self.settings.state().home_banner
+    }
+
+    /// Whether the host draws the banner: while it shows or is still sliding away, in its
+    /// place, and while Settings, whose it is, works (ANIM-30, ARCH-09).
+    pub fn banner_drawn(&self) -> bool {
+        self.settings_ready() && self.state.presences.banner.drawn() && self.banner_place_free()
+    }
+
+    /// Whether the banner's place is free: the views show with nothing covering them or open
+    /// over them, outside edit mode, close mode and search. It hides at once otherwise.
+    fn banner_place_free(&self) -> bool {
+        !self.applications_card_shown()
             && !self.covered()
             && !self.folder_shown()
             && !self.search_shown()
@@ -818,6 +863,7 @@ impl HomeShell {
                 self.recent_change.frame(at);
                 self.folder.frame(at);
                 self.search.frame(at);
+                self.presences.frame(at);
                 self.drag_frame(at);
             }
             ShellIntent::Press { surface, item, at } => self.press_item(surface, item, at),
@@ -868,6 +914,8 @@ impl HomeShell {
                 // the 12- or 24-hour setting (L10N-03).
                 self.lockimage.dispatch(LockImageIntent::Refresh);
             }
+            ShellIntent::DialogShown(shown) => self.dialog_shown = shown,
+            ShellIntent::ToastShown(shown) => self.toast_shown = shown,
             ShellIntent::NewImageShown => {
                 self.image_change.start(self.carousel.animation_scale());
             }
@@ -938,6 +986,8 @@ impl HomeShell {
         self.keep_close_in_step();
         self.keep_theme_in_step();
         self.lift.sync(&self.drag_surfaces());
+        self.keep_hover_in_step();
+        self.keep_presences_in_step();
         self.state.carousel = self.carousel.state();
         self.state.return_home = self.return_home.state();
         self.state.press = self.press.state();
@@ -964,6 +1014,36 @@ impl HomeShell {
         self.state.close = self.close_state();
         self.state.close_offered = self.close_offered();
         self.state.recent_change = self.recent_change.state();
+        self.state.presences = self.presences.state();
+    }
+
+    /// What comes and goes over the home views follows what shows (ADR 0045). The banner
+    /// follows whether it is offered; what covers it hides it at once instead, so it doesn't
+    /// slide away each time a menu opens.
+    fn keep_presences_in_step(&mut self) {
+        let shown = Shown {
+            menu: self.state.menu.is_some() || self.app_menu_shown() || self.events_menu_shown(),
+            settings: self.state.settings_open,
+            details: self.state.image_details_open,
+            past: self.state.past_images_open,
+            dialog: self.dialog_shown,
+            toast: self.toast_shown,
+            edit_pills: self.editing_shown(),
+            close_pills: self.close_shown(),
+            banner: self.banner_offered(),
+        };
+        self.presences.set(shown, self.carousel.animation_scale());
+    }
+
+    /// A dragged app held over an icon long enough to make a folder ticks, once for each icon
+    /// (ANIM-24).
+    fn keep_hover_in_step(&mut self) {
+        let hover = self.lift.hover();
+        let armed = hover.armed.then_some(hover.key).flatten();
+        if armed.is_some() && armed != self.armed_over {
+            self.system.haptic_tick();
+        }
+        self.armed_over = armed;
     }
 
     /// Whether setup, Settings, the image details, the past week's images or a menu covers the
@@ -1440,6 +1520,9 @@ impl HomeShell {
         let scale = self.carousel.animation_scale();
         match self.lift.pointer(event, slop, &surfaces, scale) {
             Some(LiftEvent::PickedUp) => {
+                // Picking the icon up ticks, as its long-press did (ANIM-24); the edit mode it
+                // enters doesn't tick again.
+                self.system.haptic_tick();
                 self.picked_up = true;
                 self.apps.dispatch(AppsIntent::EnterEditMode);
             }
@@ -1572,6 +1655,7 @@ impl HomeShell {
         self.pinch.finish();
         self.folder.finish();
         self.search.finish();
+        self.presences.finish();
     }
 
     /// A screen reader's or a keyboard's "Next view" or "Previous view" (A11Y-05, A11Y-06). A
@@ -2007,6 +2091,9 @@ impl HomeShell {
             self.jump_to(HomeView::Applications);
         }
         self.recent.dispatch(RecentIntent::Refresh);
+        // What closed while MeeGone was away is gone already: nothing slides out as it shows.
+        self.keep_presences_in_step();
+        self.presences.finish();
         if self.system.animates_return_home() {
             self.return_home.finish();
         } else {
@@ -2249,7 +2336,13 @@ mod tests {
         assert!(!shell.apps().state().edit_mode);
 
         shell.dispatch(ShellIntent::Back);
-        assert_eq!(*shell.state(), ShellState::default());
+        // Only the home-app banner, which these fakes offer, shows (ONB-04).
+        let state = ShellState {
+            presences: Presences::default(),
+            ..shell.state().clone()
+        };
+        assert_eq!(state, ShellState::default());
+        assert!(shell.state().presences.banner.shown);
     }
 
     #[test]
@@ -5526,7 +5619,8 @@ mod tests {
 
     #[test]
     fn entering_edit_mode_ticks_once() {
-        // ANIM-24: from a menu it ticks; picking an icon up ticks only for its long-press.
+        // ANIM-24: from a menu it ticks; picking an icon up ticks for its long-press and as it
+        // lifts, and the edit mode that enters doesn't tick again.
         let fakes = Fakes::after_setup();
         let mut shell = with_mail(&fakes);
         shell.dispatch(ShellIntent::OpenMenu);
@@ -5541,7 +5635,7 @@ mod tests {
         assert_eq!(ticks(&fakes), 2);
         finger(&mut shell, PointerKind::Move, 300.0, 600.0);
         assert!(shell.state().mode.on);
-        assert_eq!(ticks(&fakes), 2);
+        assert_eq!(ticks(&fakes), 3);
     }
 
     #[test]
@@ -5688,8 +5782,14 @@ mod tests {
         // It stays a hover: Mail never moves aside.
         shell.dispatch(ShellIntent::Frame(ms(10_300)));
         assert_eq!(grid_labels(&shell), ["Camera", "Mail", "Maps", "Phone"]);
+        // The long-press ticked, and so did the icon as it lifted.
+        assert_eq!(ticks(&fakes), 2);
         shell.dispatch(ShellIntent::Frame(ms(10_460)));
         assert!(shell.state().hover.armed);
+        // Ready to make a folder ticks, once (ADR 0045).
+        assert_eq!(ticks(&fakes), 3);
+        shell.dispatch(ShellIntent::Frame(ms(10_465)));
+        assert_eq!(ticks(&fakes), 3);
 
         pointer_at(&mut shell, PointerKind::Up, x + 10.0, y, 10_470);
 
@@ -5700,7 +5800,7 @@ mod tests {
         };
         let held: Vec<&str> = apps.iter().map(|app| app.label.as_str()).collect();
         assert_eq!(held, ["Mail", "Maps"]);
-        assert_eq!(ticks(&fakes), 2);
+        assert_eq!(ticks(&fakes), 4);
         let state = shell.state();
         assert!(state.lift.merging);
         assert_eq!(

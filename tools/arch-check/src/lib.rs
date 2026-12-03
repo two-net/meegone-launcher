@@ -25,6 +25,8 @@
 //!   platform's stability reports or ends the process but Restart MeeGone, and the build adds
 //!   no library or SDK, such as a crash reporter, nor bugs made to order outside the debug
 //!   build (REL-07, ARCH-09);
+//! - in [`host`], the host rules of ADR 0045: the frame the Rust app writes is the one the
+//!   home views read, and the shipped Java shows no system toast;
 //! - and, in [`compat`], the compatibility rules of ADR 0044: the oldest Android is the same in
 //!   the SRS, the APK and the Rust library, lint's `NewApi` stays fatal, and the shipped Java
 //!   hides no call from it without a reason (COMP-01).
@@ -38,6 +40,7 @@
 
 pub mod a11y;
 pub mod compat;
+pub mod host;
 pub mod l10n;
 pub mod legal;
 pub mod reliability;

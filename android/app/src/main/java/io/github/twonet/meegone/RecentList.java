@@ -181,6 +181,8 @@ final class RecentList extends LinearLayout {
     /** Each card's offset and scale at the start of the reflow, once laid out in its place. */
     private final Map<Card, float[]> starts = new IdentityHashMap<>();
     private final float[] point = new float[2];
+    /** The theme's colours as last applied, or null before the first frame. */
+    private Palette palette;
     private int foreground = -1;
     private int dim = -1;
     private int surface = -1;
@@ -498,7 +500,7 @@ final class RecentList extends LinearLayout {
                 grid.addView(card, i);
             }
             card.bind(all, i * FIELDS);
-            card.colour(foreground, dim, surface);
+            card.colour(foreground, palette);
             card.icon(icons);
             card.close(closing, closeScale, closing ? 1f : 0f);
         }
@@ -515,11 +517,16 @@ final class RecentList extends LinearLayout {
     }
 
     /** The theme's colours (THEME-03). */
-    void colour(int foreground, int dim, int surface, int accent, int divider) {
-        if (foreground == this.foreground && dim == this.dim && surface == this.surface
-                && accent == this.accent && divider == this.divider) {
+    void colour(Palette palette) {
+        if (palette.equals(this.palette)) {
             return;
         }
+        this.palette = palette;
+        int foreground = palette.foreground;
+        int dim = palette.dim;
+        int surface = palette.surface;
+        int accent = palette.accent;
+        int divider = palette.divider;
         this.foreground = foreground;
         this.dim = dim;
         this.surface = surface;
@@ -531,11 +538,11 @@ final class RecentList extends LinearLayout {
         explainer.colour(foreground, surface, accent);
         empty.setTextColor(dim);
         for (Card card : shown) {
-            card.colour(foreground, dim, surface);
+            card.colour(foreground, palette);
         }
         // Cards still shrinking away are on screen too.
         for (Card card : leaving) {
-            card.colour(foreground, dim, surface);
+            card.colour(foreground, palette);
         }
     }
 
@@ -810,11 +817,15 @@ final class RecentList extends LinearLayout {
             image.show(icons.get(profile, packageName, activity), !available);
         }
 
-        void colour(int foreground, int dim, int surface) {
+        void colour(int foreground, Palette palette) {
+            if (palette == null) {
+                return;
+            }
             this.foreground = foreground;
-            this.dim = dim;
-            age.setTextColor(dim);
-            badge.colour(foreground, dim, surface);
+            this.dim = palette.dim;
+            age.setTextColor(palette.dim);
+            // Ringed in the page's colour, under the card's corner.
+            badge.colour(palette, palette.background);
             // The card's press shows on its plate, which takes it and its hotspot as a child.
             plate.setForeground(new RippleDrawable(SettingsRows.pressed(foreground), null, mask));
             paint();

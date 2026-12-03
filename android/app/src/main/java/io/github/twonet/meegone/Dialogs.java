@@ -4,10 +4,10 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.InsetDrawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckedTextView;
 import android.widget.EditText;
@@ -17,16 +17,18 @@ import android.widget.TextView;
 /**
  * MeeGone's dialogs: the folder's rename, the region, the licences and Reset launcher's
  * question. Each is laid out by the device's light or dark dialog theme, matched to MeeGone's,
- * and drawn in MeeGone's own colours (THEME-03): a 12 dp card in the surface colour over the
- * scrim, its title, message, list and field in the text colour, and its buttons in the accent,
- * each at least 48 dp tall (A11Y-02). Every pairing is then one of the tokens' that the Rust
- * app's tests hold to their contrast, whatever the device's dialogs look like (A11Y-03,
- * ADR 0038).
+ * and drawn in MeeGone's own colours (THEME-03): a card with 24 dp corners in the surface
+ * colour, at most 330 dp wide (ADR 0045), its title, message, list and field in the text
+ * colour, and its buttons in the accent, each at least 48 dp tall (A11Y-02). Every pairing is
+ * then one of the tokens' that the Rust app's tests hold to their contrast, whatever the
+ * device's dialogs look like (A11Y-03, ADR 0038). The scrim behind it is the home views' own,
+ * which fades as the frame says, and its card grows in as it says (ANIM-27).
  */
 final class Dialogs {
-    private static final float CORNER_DP = 12f;
-    /** How far the card stays from the screen's edges, as the platform's dialogs do. */
-    private static final float INSET_DP = 16f;
+    private static final float CORNER_DP = 24f;
+    /** The widest the card gets, and how far it stays from the screen's sides at least. */
+    private static final float MAX_WIDTH_DP = 330f;
+    private static final float SIDE_DP = 28f;
 
     private Dialogs() {}
 
@@ -38,33 +40,43 @@ final class Dialogs {
     }
 
     /**
-     * Shows {@code dialog}. With animations removed it appears and goes at once, as the rest of
-     * MeeGone does, even where the system's window animations are still on (A11Y-07, ADR 0039).
+     * Shows {@code dialog}. Its card's motion is MeeGone's own, from the frame, so the system's
+     * window animation is off (ANIM-27); with animations removed it appears and goes at once
+     * (A11Y-07, ADR 0039).
      */
     static void show(AlertDialog dialog) {
         Window window = dialog.getWindow();
-        if (window != null && !Scroll.animating()) {
+        if (window != null) {
             window.setWindowAnimations(0);
+            // MeeGone draws the scrim behind it.
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
         dialog.show();
     }
 
     /**
-     * Draws {@code dialog}, already shown, in the theme's colours, with the scrim behind it at
-     * {@code scrim}, 0 to 255, and the focus ring in the accent (A11Y-06).
+     * Draws {@code dialog}, already shown, in the theme's colours, with the focus ring in the
+     * accent (A11Y-06).
      */
-    static void colour(AlertDialog dialog, int surface, int foreground, int dim, int accent,
-            int scrim) {
+    static void colour(AlertDialog dialog, Palette palette) {
         Window window = dialog.getWindow();
-        if (window == null) {
+        if (window == null || palette == null) {
             return;
         }
+        int surface = palette.surface;
+        int foreground = palette.foreground;
+        int dim = palette.dim;
+        int accent = palette.accent;
         float density = dialog.getContext().getResources().getDisplayMetrics().density;
         GradientDrawable card = new GradientDrawable();
         card.setColor(surface);
         card.setCornerRadius(CORNER_DP * density);
-        window.setBackgroundDrawable(new InsetDrawable(card, Math.round(INSET_DP * density)));
-        window.setDimAmount(scrim / 255f);
+        window.setBackgroundDrawable(card);
+        window.setDimAmount(0f);
+        int screen = dialog.getContext().getResources().getDisplayMetrics().widthPixels;
+        int width = Math.min(Math.round(MAX_WIDTH_DP * density),
+                screen - 2 * Math.round(SIDE_DP * density));
+        window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
         View decor = window.getDecorView();
         if (decor instanceof ViewGroup) {
             FocusRing.attach((ViewGroup) decor).colour(accent, surface);

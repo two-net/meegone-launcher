@@ -20,7 +20,17 @@ use crate::{Violation, files_under, relative};
 /// Colour literals the host may write, as `(file, literal, reason)`. The file is relative to
 /// the repository root, and the literal is matched as written, anywhere in that file. An entry
 /// that matches nothing is reported, so the list stays true.
-pub const COLOUR_ALLOWED: [(&str, &str, &str); 14] = [
+pub const COLOUR_ALLOWED: [(&str, &str, &str); 15] = [
+    (
+        "android/app/src/main/java/io/github/twonet/meegone/SheetHeader.java",
+        "Color.WHITE",
+        "a ripple's mask, which only shapes the ripple and is never drawn",
+    ),
+    (
+        "android/app/src/main/java/io/github/twonet/meegone/HomeViews.java",
+        "Color.BLACK",
+        "a dialog's scrim, black at the theme's opacity from the frame (SRS 5.3, ANIM-27)",
+    ),
     (
         "android/app/src/main/java/io/github/twonet/meegone/SettingsRows.java",
         "0x1F000000",
@@ -55,11 +65,6 @@ pub const COLOUR_ALLOWED: [(&str, &str, &str); 14] = [
         "android/app/src/main/java/io/github/twonet/meegone/AppIcons.java",
         "Color.WHITE",
         "the plate behind a legacy icon, part of the icon (APPS-15, ADR 0011)",
-    ),
-    (
-        "android/app/src/main/java/io/github/twonet/meegone/Badge.java",
-        "0x66000000",
-        "decorative (ADR 0038): the ring around the ✕'s disc; the ✕ itself is held to 3:1",
     ),
     (
         "android/app/src/main/java/io/github/twonet/meegone/AppCell.java",

@@ -8,9 +8,10 @@ import android.widget.TextView;
 
 /**
  * The banner that offers to make MeeGone the default home app while it isn't, at most once a
- * day (ONB-04, ADR 0005, ADR 0036): a flat card in the surface colour at the bottom of the home
- * views, with Dismiss and Make default. The Rust app decides when it shows: never over setup,
- * Settings, a menu, an open folder, search, edit mode or close mode.
+ * day (ONB-04, ADR 0005, ADR 0036): a card in the surface colour with 16 dp corners and the
+ * theme's shadow at the bottom of the home views, with Dismiss and Make default (ADR 0045). The
+ * Rust app decides when it shows: never over setup, Settings, a menu, an open folder, search,
+ * edit mode or close mode. It rises in and sinks away as the frame says (ANIM-30).
  */
 final class HomeBannerView extends LinearLayout {
     /** What the user did here. */
@@ -24,10 +25,7 @@ final class HomeBannerView extends LinearLayout {
     private final TextView text;
     private final TextView dismiss;
     private final TextView makeDefault;
-    private int foreground = -1;
-    private int dim = -1;
-    private int surface = -1;
-    private int accent = -1;
+    private Palette palette;
 
     HomeBannerView(Context context, Listener listener) {
         super(context);
@@ -37,7 +35,7 @@ final class HomeBannerView extends LinearLayout {
         // The buttons' row ends half a gap from the edge, on the right or, right to left, on
         // the left (L10N-02).
         setPaddingRelative(gap, gap, gap / 2, 0);
-        card.setCornerRadius(12 * density);
+        card.setCornerRadius(16 * density);
         setBackground(card);
         // Touches on the card stay there: none reaches the views behind it.
         setClickable(true);
@@ -60,18 +58,15 @@ final class HomeBannerView extends LinearLayout {
     }
 
     /** The theme's colours (THEME-03). */
-    void colour(int foreground, int dim, int surface, int accent) {
-        if (foreground == this.foreground && dim == this.dim && surface == this.surface
-                && accent == this.accent) {
+    void colour(Palette palette) {
+        if (palette == null || palette.equals(this.palette)) {
             return;
         }
-        this.foreground = foreground;
-        this.dim = dim;
-        this.surface = surface;
-        this.accent = accent;
-        card.setColor(surface);
-        text.setTextColor(foreground);
-        SettingsRows.colourButton(dismiss, foreground, dim, accent);
-        SettingsRows.colourButton(makeDefault, foreground, dim, accent);
+        this.palette = palette;
+        card.setColor(palette.surface);
+        palette.lift(this, 6f);
+        text.setTextColor(palette.foreground);
+        SettingsRows.colourButton(dismiss, palette.foreground, palette.dim, palette.accent);
+        SettingsRows.colourButton(makeDefault, palette.foreground, palette.dim, palette.accent);
     }
 }

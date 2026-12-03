@@ -17,6 +17,27 @@ pub struct Tokens {
     pub accent: Rgb,
     /// Opacity of the black scrim behind folders and dialogs, in percent.
     pub scrim_percent: u8,
+    /// A second surface, set into the first: segmented controls' tracks, ghost pills and the
+    /// boxes behind glyphs (ADR 0045).
+    pub surface_2: Rgb,
+    /// Text and glyphs on the accent: filled pills and the tiles behind glyphs.
+    pub on_accent: Rgb,
+    /// What can't be undone: Uninstall in a menu, and the ✕ that removes (ADR 0045).
+    pub danger: Rgb,
+    /// The ✕ on its disc.
+    pub on_danger: Rgb,
+    /// A switch's track when it is off.
+    pub switch_off: Rgb,
+    /// Opacity of the black shadow under what floats over the page, in percent: menus,
+    /// dialogs, the folder panel, pills, the brief message and the banner (ADR 0045).
+    pub shadow_percent: u8,
+    /// Opacity of the view indicator's other bars, primary text over the background, in
+    /// percent: enough for 3:1 against the background (HOME-09, A11Y-03).
+    pub indicator_rest_percent: u8,
+    /// The ring around an app's icon on its Recent card, white over the app's accent, and its
+    /// opacity in percent (REC-04).
+    pub icon_ring: Rgb,
+    pub icon_ring_percent: u8,
 }
 
 pub const DARK: Tokens = Tokens {
@@ -27,6 +48,16 @@ pub const DARK: Tokens = Tokens {
     divider: Rgb::hex(0x2A2A2A),
     accent: Rgb::hex(0x3DA5FF),
     scrim_percent: 60,
+    surface_2: Rgb::hex(0x2C2C2E),
+    on_accent: Rgb::hex(0x000000),
+    // The demo's #E5383B, a shade lighter so it reads on the surface (A11Y-03).
+    danger: Rgb::hex(0xE7494C),
+    on_danger: Rgb::hex(0xFFFFFF),
+    switch_off: Rgb::hex(0x3A3A3C),
+    shadow_percent: 70,
+    indicator_rest_percent: 36,
+    icon_ring: Rgb::hex(0xFFFFFF),
+    icon_ring_percent: 85,
 };
 
 pub const LIGHT: Tokens = Tokens {
@@ -37,6 +68,16 @@ pub const LIGHT: Tokens = Tokens {
     divider: Rgb::hex(0xD9D9D9),
     accent: Rgb::hex(0x0066CC),
     scrim_percent: 40,
+    surface_2: Rgb::hex(0xE4E4E8),
+    on_accent: Rgb::hex(0xFFFFFF),
+    // The demo's #E5383B, a shade darker so it reads on the background (A11Y-03).
+    danger: Rgb::hex(0xD81B1F),
+    on_danger: Rgb::hex(0xFFFFFF),
+    switch_off: Rgb::hex(0xC7C7CC),
+    shadow_percent: 20,
+    indicator_rest_percent: 43,
+    icon_ring: Rgb::hex(0xFFFFFF),
+    icon_ring_percent: 85,
 };
 
 pub fn tokens(theme: Theme) -> &'static Tokens {
@@ -60,6 +101,12 @@ impl Tokens {
     }
 }
 
+/// A percentage of opacity as the 0–255 alpha the host draws it at, rounded as the press
+/// highlight's test below rounds it.
+pub fn alpha(percent: u8) -> u8 {
+    ((u16::from(percent.min(100)) * 255 + 50) / 100) as u8
+}
+
 /// The opacity, in percent, of the press highlight: the theme's primary text colour over
 /// whatever is pressed. The host's ripples draw it as alpha `0x1F` (`SettingsRows.ripple`).
 ///
@@ -75,6 +122,11 @@ pub enum Ink {
     TextPrimary,
     TextSecondary,
     Accent,
+    Surface2,
+    OnAccent,
+    Danger,
+    OnDanger,
+    SwitchOff,
 }
 
 impl Tokens {
@@ -86,6 +138,11 @@ impl Tokens {
             Ink::TextPrimary => self.text_primary,
             Ink::TextSecondary => self.text_secondary,
             Ink::Accent => self.accent,
+            Ink::Surface2 => self.surface_2,
+            Ink::OnAccent => self.on_accent,
+            Ink::Danger => self.danger,
+            Ink::OnDanger => self.on_danger,
+            Ink::SwitchOff => self.switch_off,
         }
     }
 }
@@ -161,11 +218,46 @@ pub const PAIRINGS: &[Pairing] = &[
         need: Need::Text,
     },
     Pairing {
-        what: "Done's text on its pill (APPS-12)",
-        drawn_by: "HomeViews",
+        what: "The labels of the pills at the foot of the views, Done, Sort A–Z's neighbour and Clear all, and the brief message's text, each the page colour on primary text (APPS-12, REC-07, ADR 0045)",
+        drawn_by: "PillBar, InAppToast",
         foreground: Ink::Background,
+        on: &[Ink::TextPrimary],
+        need: Need::Text,
+    },
+    Pairing {
+        what: "Text on a second surface: ghost pills, the segments not chosen, Sort A–Z",
+        drawn_by: "Pills, PillBar, ChoiceSettings",
+        foreground: Ink::TextPrimary,
+        on: &[Ink::Surface2],
+        need: Need::Text,
+    },
+    Pairing {
+        what: "Text and glyphs on the accent: filled pills, glyph tiles, a chosen segment's mark",
+        drawn_by: "Pills, AccessCard, SetupScreens",
+        foreground: Ink::OnAccent,
         on: &[Ink::Accent],
         need: Need::Text,
+    },
+    Pairing {
+        what: "The chosen segment's label, on its surface pill",
+        drawn_by: "ChoiceSettings",
+        foreground: Ink::Accent,
+        on: &[Ink::Surface],
+        need: Need::Text,
+    },
+    Pairing {
+        what: "What can't be undone in a menu, Uninstall, its label and glyph (ADR 0045)",
+        drawn_by: "MenuCard",
+        foreground: Ink::Danger,
+        on: &[Ink::Surface],
+        need: Need::Text,
+    },
+    Pairing {
+        what: "Menu items' glyphs, the back glyph, the search field's glyph",
+        drawn_by: "MenuCard, SheetHeader, SearchPanel",
+        foreground: Ink::TextSecondary,
+        on: BACKGROUNDS,
+        need: Need::Graphic,
     },
     Pairing {
         what: "An unavailable app's label, and its Recent card's label and age (APPS-09)",
@@ -182,43 +274,36 @@ pub const PAIRINGS: &[Pairing] = &[
         need: Need::Text,
     },
     Pairing {
-        what: "The view indicator's highlighted segment, against the others and the background",
-        drawn_by: "HomeViews",
-        foreground: Ink::TextPrimary,
-        on: &[Ink::TextSecondary, Ink::Background],
-        need: Need::Graphic,
-    },
-    Pairing {
-        what: "The view indicator's other segments",
-        drawn_by: "HomeViews",
-        foreground: Ink::TextSecondary,
-        on: &[Ink::Background],
-        need: Need::Graphic,
-    },
-    Pairing {
         what: "The ✕ on its disc, in edit and close mode (APPS-13, REC-08)",
         drawn_by: "Badge",
-        foreground: Ink::TextPrimary,
-        on: &[Ink::Surface],
+        foreground: Ink::OnDanger,
+        on: &[Ink::Danger],
         need: Need::Graphic,
     },
     Pairing {
-        what: "A switch's thumb when off, and a radio button when not chosen",
-        drawn_by: "SettingsRows, ChoiceSettings",
-        foreground: Ink::TextPrimary,
+        what: "The ✕'s disc, on the page or a folder's panel",
+        drawn_by: "Badge",
+        foreground: Ink::Danger,
         on: BACKGROUNDS,
         need: Need::Graphic,
     },
     Pairing {
-        what: "A switch's track when off, and a radio button when not chosen",
-        drawn_by: "SettingsRows, ChoiceSettings",
+        what: "A switch's thumb when off, on its track and around it",
+        drawn_by: "SettingsRows",
         foreground: Ink::TextSecondary,
-        on: BACKGROUNDS,
+        on: &[Ink::SwitchOff, Ink::Background, Ink::Surface],
         need: Need::Graphic,
     },
     Pairing {
-        what: "A switch's thumb and track when on, and a chosen radio button",
-        drawn_by: "SettingsRows, ChoiceSettings",
+        what: "A switch's thumb when on, on its track",
+        drawn_by: "SettingsRows",
+        foreground: Ink::OnAccent,
+        on: &[Ink::Accent],
+        need: Need::Graphic,
+    },
+    Pairing {
+        what: "A switch's track when on",
+        drawn_by: "SettingsRows",
         foreground: Ink::Accent,
         on: BACKGROUNDS,
         need: Need::Graphic,
@@ -320,14 +405,77 @@ mod tests {
     }
 
     #[test]
-    fn dones_text_stays_readable_while_it_is_pressed() {
-        // A11Y-03: Done's press is the same highlight, over the accent (HomeViews.applyDone).
+    fn pill_labels_stay_readable_while_they_are_pressed() {
+        // A11Y-03: a pill's press is the page colour over its primary-text fill (PillBar).
         for theme in THEMES {
             let t = tokens(theme);
-            let pressed = over(t.text_primary, PRESSED_PERCENT, t.accent);
+            let pressed = over(t.background, PRESSED_PERCENT, t.text_primary);
             let ratio = t.background.contrast_ratio(pressed);
-            assert!(ratio >= 4.5, "{theme:?}: Done pressed is {ratio:.2}");
+            assert!(ratio >= 4.5, "{theme:?}: a pressed pill is {ratio:.2}");
+            for (ink, fill) in [(t.text_primary, t.surface_2), (t.on_accent, t.accent)] {
+                let pressed = over(t.text_primary, PRESSED_PERCENT, fill);
+                let ratio = ink.contrast_ratio(pressed);
+                assert!(ratio >= 4.5, "{theme:?}: {fill:?} pressed is {ratio:.2}");
+            }
         }
+    }
+
+    #[test]
+    fn danger_is_the_demos_red_made_readable() {
+        // ADR 0045: the demo's #E5383B, kept to its hue, lightened or darkened to 4.5:1.
+        let hue = |c: Rgb| {
+            let (r, g, b) = (f64::from(c.r), f64::from(c.g), f64::from(c.b));
+            let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+            let h = if max == r {
+                ((g - b) / (max - min)).rem_euclid(6.0)
+            } else if max == g {
+                (b - r) / (max - min) + 2.0
+            } else {
+                (r - g) / (max - min) + 4.0
+            };
+            h * 60.0
+        };
+        let demo = hue(Rgb::hex(0xE5383B));
+        for theme in THEMES {
+            let t = tokens(theme);
+            assert!(
+                (hue(t.danger) - demo).abs() < 3.0,
+                "{theme:?}: {:?}",
+                t.danger
+            );
+            for behind in [t.background, t.surface] {
+                let ratio = t.danger.contrast_ratio(behind);
+                assert!(
+                    ratio >= 4.5,
+                    "{theme:?}: danger on {behind:?} is {ratio:.2}"
+                );
+            }
+            assert!(t.on_danger.contrast_ratio(t.danger) >= 3.0);
+        }
+    }
+
+    #[test]
+    fn the_indicators_resting_bars_are_seen_and_told_from_the_current_one() {
+        // HOME-09, A11Y-03: every bar is primary text, the others at a lower opacity.
+        for theme in THEMES {
+            let t = tokens(theme);
+            let rest = over(t.text_primary, t.indicator_rest_percent, t.background);
+            let seen = rest.contrast_ratio(t.background);
+            assert!(seen >= 3.0, "{theme:?}: a resting bar is {seen:.2}");
+            let apart = t.text_primary.contrast_ratio(rest);
+            assert!(
+                apart >= 3.0,
+                "{theme:?}: the current bar is {apart:.2} from the rest"
+            );
+        }
+    }
+
+    #[test]
+    fn percentages_become_the_alpha_the_host_draws() {
+        assert_eq!(alpha(0), 0);
+        assert_eq!(alpha(PRESSED_PERCENT), 0x1F);
+        assert_eq!(alpha(100), 255);
+        assert_eq!(alpha(200), 255);
     }
 
     #[test]

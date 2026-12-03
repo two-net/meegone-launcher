@@ -66,6 +66,13 @@
          Settings (APPS-19). -->
     <string name="menu_hide">Hide</string>
 
+    <!-- The Back button at the top of Settings and the screens that slide over the home views,
+         read by screen readers (ADR 0045). -->
+    <string name="navigate_back">Back</string>
+    <!-- Read by screen readers as a brief message that offers an action shows: %1$s is the
+         message, such as "Apps sorted A–Z", and %2$s the action, such as "Undo" (ANIM-28). -->
+    <string name="message_with_action">%1$s. %2$s</string>
+
     <!-- Edit mode in Applications (APPS-12). The button that ends it. -->
     <string name="edit_done">Done</string>
     <!-- Read by screen readers when edit mode starts (A11Y-08). -->

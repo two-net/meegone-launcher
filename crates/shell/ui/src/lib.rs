@@ -22,6 +22,8 @@ pub use meegone_apps_ui::{
     SurfaceCellsFrame,
 };
 use meegone_apps_ui::{AppsView, HiddenAppsSection};
+use meegone_core_ui::motion::{DIALOG_ENTER_SCALE, MENU_ENTER_SCALE, MENU_LEAVE_SCALE, RISE_DP};
+use meegone_core_ui::tokens::alpha;
 use meegone_core_ui::{Dispatch, Latest, Rgb, Slot, View, tokens};
 use meegone_events_ui::EventsView;
 pub use meegone_events_ui::{
@@ -40,7 +42,7 @@ pub use meegone_settings_ui::{
     AccessItem, AccessStatus, HomeTarget, SetupFrame, SetupStep, ThemeChoice,
 };
 use meegone_settings_ui::{HomeBanner, SettingsView, SetupView};
-pub use meegone_shell_state::{BADGE_ROWS, Failures, Feature, RECENT_ROWS};
+pub use meegone_shell_state::{BADGE_ROWS, Failures, Feature, PresenceState, RECENT_ROWS};
 use meegone_shell_state::{HomeShell, HomeView, MenuItem, SettingsGroup, ShellIntent};
 
 type Outbox = Rc<RefCell<VecDeque<ShellIntent>>>;
@@ -462,6 +464,8 @@ pub struct HomeFrame {
     /// The banner that offers to make MeeGone the default home app shows over the home views
     /// (ONB-04).
     pub home_banner: bool,
+    /// The host draws the banner: it shows, or is still sliding away (ANIM-30).
+    pub banner_drawn: bool,
     /// The features that have stopped working, which the host draws no more (ARCH-09,
     /// ADR 0043).
     pub failed: Failures,
@@ -481,6 +485,96 @@ pub struct HomeFrame {
     pub accent: Rgb,
     /// The opacity of the black scrim behind an open folder, 0 to 255 (FOLD-04).
     pub scrim: u8,
+    /// The colours ADR 0045 adds.
+    pub palette: Palette,
+    /// The opacity of each view's bar of the indicator, in [`HomeView::ALL`] order, from 0 to
+    /// 255: the nearer the view, the brighter (HOME-09, ADR 0045).
+    pub indicator_bars: [u8; 3],
+    /// What comes and goes over the home views (ADR 0045).
+    pub presences: PresenceFrame,
+}
+
+/// The colours ADR 0045 adds to SRS 5.3's, as the host draws them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    pub surface_2: Rgb,
+    pub on_accent: Rgb,
+    pub danger: Rgb,
+    pub on_danger: Rgb,
+    pub switch_off: Rgb,
+    /// The shadow under what floats, and its opacity from 0 to 255.
+    pub shadow: (Rgb, u8),
+    /// The ring around an icon on its Recent card, and its opacity from 0 to 255.
+    pub icon_ring: (Rgb, u8),
+}
+
+/// How far each thing that comes and goes over the home views has come in, in ten-thousandths:
+/// 0 gone, 10 000 all the way in, a little past it where its easing overshoots (ADR 0045). The
+/// host draws each while it is above 0 or [`PresenceFrame::shown`] says it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PresenceFrame {
+    pub menu: u16,
+    pub settings: u16,
+    pub details: u16,
+    pub past: u16,
+    pub dialog: u16,
+    pub dialog_scrim: u16,
+    pub toast: u16,
+    pub edit_pills: u16,
+    pub close_pills: u16,
+    pub banner: u16,
+    /// Which of them show, or are coming, rather than leaving, as bits in the order above from
+    /// 1 for the menu: what is leaving takes no touches (ANIM-03).
+    pub shown: u16,
+    /// The menu's and the dialog card's scale, in ten-thousandths: they grow in and shrink a
+    /// little as they leave (ANIM-25, ANIM-27).
+    pub menu_scale: u16,
+    pub dialog_scale: u16,
+    /// How far below its place a pill or a brief message starts and ends, in hundredths of a
+    /// dp: the host moves it by this times what is left of its way (ANIM-28, ANIM-29).
+    pub rise_centi_dp: u16,
+}
+
+impl PresenceFrame {
+    fn of(presences: &meegone_shell_state::Presences) -> Self {
+        let all = [
+            presences.menu,
+            presences.settings,
+            presences.details,
+            presences.past,
+            presences.dialog,
+            presences.dialog_scrim,
+            presences.toast,
+            presences.edit_pills,
+            presences.close_pills,
+            presences.banner,
+        ];
+        let progress = |presence: PresenceState| scale(presence.progress);
+        Self {
+            menu: progress(presences.menu),
+            settings: progress(presences.settings),
+            details: progress(presences.details),
+            past: progress(presences.past),
+            dialog: progress(presences.dialog),
+            dialog_scrim: progress(presences.dialog_scrim),
+            toast: progress(presences.toast),
+            edit_pills: progress(presences.edit_pills),
+            close_pills: progress(presences.close_pills),
+            banner: progress(presences.banner),
+            shown: all.iter().enumerate().fold(0, |bits, (bit, presence)| {
+                bits | u16::from(presence.shown) << bit
+            }),
+            menu_scale: scale(grown(presences.menu, MENU_ENTER_SCALE, MENU_LEAVE_SCALE)),
+            dialog_scale: scale(grown(presences.dialog, DIALOG_ENTER_SCALE, 1.0)),
+            rise_centi_dp: (RISE_DP * 100.0).round() as u16,
+        }
+    }
+}
+
+/// The scale of something that grows in from `enter` and shrinks to `leave` as it goes.
+fn grown(presence: PresenceState, enter: f64, leave: f64) -> f64 {
+    let from = if presence.shown { enter } else { leave };
+    from + (1.0 - from) * presence.progress
 }
 
 pub struct ShellView {
@@ -821,7 +915,8 @@ impl ShellView {
                 || state.theme_change.animating
                 || state.pinch.animating
                 || state.close.animating
-                || state.recent_change.animating,
+                || state.recent_change.animating
+                || state.presences.animating(),
             menu: state.menu.map(|menu| MenuFrame {
                 items: menu.items,
                 anchor: menu
@@ -863,7 +958,10 @@ impl ShellView {
             setup,
             setup_image_switch: image.setup_image_switch,
             setup_image: image.setup_image,
+            // It slides out as it stops being offered, but goes at once when something covers
+            // its place (ANIM-30).
             home_banner: shell.banner_shown(),
+            banner_drawn: shell.banner_drawn(),
             failed,
             stopped,
             background: tokens.background,
@@ -873,6 +971,21 @@ impl ShellView {
             divider: tokens.divider,
             accent: tokens.accent,
             scrim: (u16::from(tokens.scrim_percent.min(100)) * 255 / 100) as u8,
+            palette: Palette {
+                surface_2: tokens.surface_2,
+                on_accent: tokens.on_accent,
+                danger: tokens.danger,
+                on_danger: tokens.on_danger,
+                switch_off: tokens.switch_off,
+                shadow: (Rgb::hex(0x000000), alpha(tokens.shadow_percent)),
+                icon_ring: (tokens.icon_ring, alpha(tokens.icon_ring_percent)),
+            },
+            indicator_bars: HomeView::ALL.map(|view| {
+                let near = (1.0 - state.carousel.distance(state.current, view)).clamp(0.0, 1.0);
+                let rest = f64::from(tokens.indicator_rest_percent) / 100.0;
+                ((rest + (1.0 - rest) * near) * 255.0).round() as u8
+            }),
+            presences: PresenceFrame::of(&state.presences),
         }
     }
 

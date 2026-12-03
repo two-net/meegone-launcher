@@ -101,6 +101,17 @@ impl CarouselState {
         if self.layout.rtl { -logical } else { logical }
     }
 
+    /// How far `view` is from filling the screen, in view widths, whichever way: 0 for the
+    /// view on screen at rest, 1 for its neighbours. Each bar of the view indicator is brighter
+    /// the nearer its view is (HOME-09, ADR 0045).
+    pub fn distance(&self, current: HomeView, view: HomeView) -> f64 {
+        let mut position = steps(current, view, self.wrap) - self.offset;
+        if self.wrap {
+            position = around_the_ring(position);
+        }
+        position.abs()
+    }
+
     /// The view nearest to the row's position, which the indicator highlights.
     pub fn nearest(&self, current: HomeView) -> HomeView {
         let direction = if self.offset > 0.5 {
