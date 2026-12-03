@@ -7,6 +7,7 @@ import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
+import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -341,8 +342,17 @@ final class SetupScreens extends Scroll {
         }
     }
 
+    /** The Region row, which the list of regions opens at (WALL-05). */
+    View regionRow() {
+        return regionRow;
+    }
+
     /** The theme's colours (THEME-03). */
-    void colour(int background, int foreground, int dim, int accent) {
+    void colour(Palette palette) {
+        int background = palette.background;
+        int foreground = palette.foreground;
+        int dim = palette.dim;
+        int accent = palette.accent;
         if (background == this.background && foreground == this.foreground && dim == this.dim
                 && accent == this.accent) {
             return;
@@ -364,7 +374,7 @@ final class SetupScreens extends Scroll {
         loading.setTextColor(dim);
         imageTitle.setTextColor(foreground);
         imageAttribution.setTextColor(dim);
-        SettingsRows.colourSwitch(imageSwitch, foreground, dim, accent);
+        SettingsRows.colourSwitch(imageSwitch, palette);
         unavailable.setTextColor(dim);
         regionTitle.setTextColor(foreground);
         regionValue.setTextColor(dim);

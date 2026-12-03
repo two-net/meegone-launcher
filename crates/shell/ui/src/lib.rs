@@ -455,6 +455,9 @@ pub struct HomeFrame {
     pub region: Option<usize>,
     /// Settings → About offers Reset launcher: every feature it resets works (SET-06).
     pub reset_offered: bool,
+    /// Settings → About offers "Run setup again": Settings works and setup isn't showing
+    /// (ADR 0047).
+    pub setup_again_offered: bool,
     /// First-run setup, while it covers the home views, or `None` (ONB-01, ADR 0036). A failed
     /// Settings ends it (ARCH-09).
     pub setup: Option<SetupFrame>,
@@ -962,6 +965,7 @@ impl ShellView {
             access,
             region: image.region,
             reset_offered: shell.reset_offered(),
+            setup_again_offered: shell.setup_again_offered(),
             setup,
             setup_image_switch: image.setup_image_switch,
             setup_image: image.setup_image,

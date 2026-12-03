@@ -704,6 +704,19 @@ impl HomeShell {
         self.setup_step().is_some()
     }
 
+    /// Whether Settings → About offers "Run setup again": Settings works and setup isn't
+    /// showing (ADR 0047).
+    pub fn setup_again_offered(&self) -> bool {
+        self.settings_ready() && !self.setup_shown()
+    }
+
+    /// Whether the setup showing was run again from Settings (ADR 0047).
+    fn setup_again(&self) -> bool {
+        self.settings
+            .contain(|| self.settings.state().setup.is_some_and(|setup| setup.again))
+            == Some(true)
+    }
+
     /// Setup's step, while it shows.
     fn setup_step(&self) -> Option<SetupStep> {
         self.settings_ready()
@@ -973,6 +986,7 @@ impl HomeShell {
             ShellIntent::LockImage(intent) => self.lockimage.dispatch(intent),
             ShellIntent::Settings(SettingsIntent::ResetLauncher) => self.reset_launcher(),
             ShellIntent::Settings(SettingsIntent::SetupContinue) => self.setup_continue(),
+            ShellIntent::Settings(SettingsIntent::RunSetupAgain) => self.run_setup_again(),
             ShellIntent::Settings(intent) => {
                 self.settings.dispatch(intent);
                 // The theme choice and wrap-around live in the settings store; take them on
@@ -1977,6 +1991,16 @@ impl HomeShell {
         self.jump_to(HomeView::Applications);
     }
 
+    /// Settings → About → "Run setup again" (ADR 0047): everything closes, Settings too, and
+    /// setup covers the home views from Welcome, as on a fresh install.
+    fn run_setup_again(&mut self) {
+        if !self.setup_again_offered() {
+            return;
+        }
+        self.close_all();
+        self.settings.dispatch(SettingsIntent::RunSetupAgain);
+    }
+
     /// Closes every screen, the menus, and everything open in every view, as a reset or the
     /// end of setup does.
     fn close_all(&mut self) {
@@ -2012,7 +2036,9 @@ impl HomeShell {
         let step = self.setup_step();
         if step != self.seen_setup {
             if step == Some(SetupStep::LockScreenImage) && self.lockimage_ready() {
-                self.lockimage.dispatch(LockImageIntent::OpenSetup);
+                let again = self.setup_again();
+                self.lockimage
+                    .dispatch(LockImageIntent::OpenSetup { again });
             }
             if step.is_none() {
                 self.close_all();

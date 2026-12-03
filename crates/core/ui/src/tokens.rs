@@ -247,8 +247,8 @@ pub const PAIRINGS: &[Pairing] = &[
         need: Need::Text,
     },
     Pairing {
-        what: "Text on a second surface: ghost pills, the segments not chosen, Sort A–Z",
-        drawn_by: "Pills, PillBar, ChoiceSettings",
+        what: "Text on a second surface: ghost pills, the segments not chosen, Sort A–Z, a dropdown's value and chevron",
+        drawn_by: "Pills, PillBar, ChoiceSettings, SettingsRows",
         foreground: Ink::TextPrimary,
         on: &[Ink::Surface2],
         need: Need::Text,
@@ -261,8 +261,8 @@ pub const PAIRINGS: &[Pairing] = &[
         need: Need::Text,
     },
     Pairing {
-        what: "The chosen segment's label, on its surface pill",
-        drawn_by: "ChoiceSettings",
+        what: "The chosen segment's label on its surface pill, and the chosen region in its list",
+        drawn_by: "ChoiceSettings, HomeViews",
         foreground: Ink::Accent,
         on: &[Ink::Surface],
         need: Need::Text,
@@ -289,8 +289,8 @@ pub const PAIRINGS: &[Pairing] = &[
         need: Need::Text,
     },
     Pairing {
-        what: "Dialogs' titles, messages, fields and the region list",
-        drawn_by: "Dialogs",
+        what: "Dialogs' titles, messages and fields, and the list of regions",
+        drawn_by: "Dialogs, HomeViews",
         foreground: Ink::TextPrimary,
         on: &[Ink::Surface],
         need: Need::Text,

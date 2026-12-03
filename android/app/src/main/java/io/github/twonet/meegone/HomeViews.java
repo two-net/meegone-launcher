@@ -10,6 +10,7 @@ import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Matrix;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
@@ -38,9 +39,13 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.CheckedTextView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ListPopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.ByteArrayOutputStream;
@@ -273,7 +278,10 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     // Applications' brief messages (APPS-14, ADR 0047):
     private static final int APPS_NOTICES = 182; // changes when there is a new one
     private static final int RECENT_REMOVED_ALL = 183; // 1 when the last removal was Clear all
-    private static final int FRAME_SIZE = 184;
+    /** The weight of ordinary text. */
+    private static final int REGULAR = 400;
+    private static final int SETUP_AGAIN = 184; // 1 while About offers Run setup again
+    private static final int FRAME_SIZE = 185;
     /** The parts of MeeGone that fail on their own, as the Rust app's {@code Feature} numbers them. */
     private static final int FEATURE_APPLICATIONS = 0;
     private static final int FEATURE_EVENTS = 1;
@@ -591,6 +599,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private String instructions;
     /** The dialog over Settings: the regions, the licences or Reset launcher's question. */
     private AlertDialog settingsDialog;
+    /** The list of regions, open at its dropdown in Settings or setup, or null (WALL-05). */
+    private ListPopupWindow regionList;
     /** Hidden apps' revision as shown, as an unsigned int, or -1 before it is first read. */
     private long hiddenAppsShown = -1;
     /** The Events header's revision as shown, as an unsigned int, or -1 before it is first read. */
@@ -1001,8 +1011,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             }
 
             @Override
-            public void region() {
-                chooseRegion();
+            public void region(TextView anchor) {
+                chooseRegion(anchor);
             }
 
             @Override
@@ -1085,6 +1095,12 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             public void resetLauncher() {
                 confirmReset();
             }
+
+            @Override
+            public void runSetupAgain() {
+                nativeRunSetupAgain();
+                apply();
+            }
         });
         LinearLayout groups = new LinearLayout(context);
         groups.setOrientation(LinearLayout.VERTICAL);
@@ -1110,8 +1126,9 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         scrollParams.topMargin = dp(8);
-        scrollParams.setMarginStart(dp(16));
-        scrollParams.setMarginEnd(dp(16));
+        // Rows' text 20 dp in from each side (ADR 0045).
+        scrollParams.setMarginStart(dp(20));
+        scrollParams.setMarginEnd(dp(20));
         settings.addView(settingsScroll, scrollParams);
         settingsLayer = sheet(settings);
 
@@ -1180,7 +1197,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
 
             @Override
             public void region() {
-                chooseRegion();
+                chooseRegion(setup.regionRow());
             }
 
             @Override
@@ -2469,7 +2486,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         if (step < 0) {
             return;
         }
-        setup.colour(background, foreground, dim, frame[ACCENT]);
+        setup.colour(palette);
         switch (step) {
             case SetupScreens.DEFAULT_HOME:
                 setup.showDefaultHome(frame[ACCESS_INSTRUCTIONS] == AccessSettings.DEFAULT_HOME
@@ -2869,8 +2886,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 stop(FEATURE_IMAGE, e);
             }
         }
-        aboutSettings.colour(foreground, dim, frame[ACCENT]);
-        aboutSettings.show(frame[RESET_OFFERED] != 0);
+        aboutSettings.colour(palette);
+        aboutSettings.show(frame[RESET_OFFERED] != 0, frame[SETUP_AGAIN] != 0);
     }
 
     /**
@@ -2909,7 +2926,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private void applyHomeSettings() {
         int target = frame[HOME_TARGET];
         homeSettings.setVisibility(target >= 0 ? VISIBLE : GONE);
-        homeSettings.colour(foreground, dim, frame[ACCENT]);
+        homeSettings.colour(palette);
         homeSettings.show(target, frame[WRAP_AROUND] > 0);
     }
 
@@ -3009,40 +3026,100 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         if (dialog != null) {
             dialog.dismiss();
         }
+        ListPopupWindow list = regionList;
+        regionList = null;
+        if (list != null) {
+            list.dismiss();
+        }
     }
 
     /**
-     * Settings → Lock-screen image → Region: Automatic, then the feed's regions by name in the
-     * language's alphabetical order (L10N-04), the chosen one checked (WALL-05). A choice is
-     * saved at once (SET-03).
+     * Settings → Lock-screen image → Region, and setup's: Automatic, then the feed's regions by
+     * name in the language's alphabetical order (L10N-04), in a list that drops from {@code
+     * anchor} on the surface colour, the chosen one in the accent and checked for screen
+     * readers, scrolled into view (WALL-05, ADR 0045). A choice is saved at once (SET-03); Back
+     * or a tap outside closes it with nothing chosen.
      */
-    private void chooseRegion() {
-        if (regions.length == 0 || frame[REGION] < 0) {
+    private void chooseRegion(View anchor) {
+        if (regions.length == 0 || frame[REGION] < 0 || anchor == null || palette == null) {
             return;
         }
+        closeSettingsDialog();
         String[] names = new String[regions.length];
         for (int place = 0; place < regions.length; place++) {
             names[place] = regionName(place);
         }
         int[] order = Regions.order(names);
         String[] listed = new String[order.length];
-        int checked = -1;
+        int chosen = -1;
         for (int at = 0; at < order.length; at++) {
             listed[at] = names[order[at]];
             if (order[at] == frame[REGION]) {
-                checked = at;
+                chosen = at;
             }
         }
-        showSettingsDialog(dialogOverSettings()
-                .setTitle(R.string.image_region)
-                .setSingleChoiceItems(listed, checked, (shown, at) -> {
-                    shown.dismiss();
-                    String message = nativeRegion(order[at]);
-                    apply();
-                    toast(message);
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .create());
+        Palette colours = palette;
+        int checked = chosen;
+        ListPopupWindow list = new ListPopupWindow(getContext());
+        list.setAdapter(new ArrayAdapter<String>(getContext(), 0, listed) {
+            @Override
+            public View getView(int position, View convert, ViewGroup parent) {
+                CheckedTextView item = convert instanceof CheckedTextView
+                        ? (CheckedTextView) convert
+                        : regionItem(colours);
+                item.setText(getItem(position));
+                boolean on = position == checked;
+                item.setChecked(on);
+                item.setTextColor(on ? colours.accent : colours.foreground);
+                item.setTypeface(Typeface.create(Typeface.DEFAULT,
+                        on ? SettingsRows.SEMIBOLD : REGULAR, false));
+                return item;
+            }
+        });
+        list.setAnchorView(anchor);
+        list.setModal(true);
+        list.setDropDownGravity(Gravity.END);
+        int side = dp(20);
+        int widest = getWidth() - 2 * side;
+        list.setContentWidth(Math.max(Math.min(dp(300), widest), anchor.getWidth()));
+        list.setHeight(Math.max(dp(240), getHeight() / 2));
+        GradientDrawable box = new GradientDrawable();
+        box.setColor(colours.surface);
+        box.setCornerRadius(dp(14));
+        list.setBackgroundDrawable(box);
+        list.setOnItemClickListener((AdapterView<?> parent, View item, int at, long id) -> {
+            list.dismiss();
+            String message = nativeRegion(order[at]);
+            apply();
+            toast(message);
+        });
+        list.setOnDismissListener(() -> {
+            if (regionList == list) {
+                regionList = null;
+            }
+        });
+        regionList = list;
+        list.show();
+        if (list.getListView() != null) {
+            list.getListView().setDivider(null);
+            list.getListView().setVerticalScrollBarEnabled(true);
+            if (checked >= 0) {
+                list.setSelection(checked);
+            }
+        }
+    }
+
+    /** One region in the list: a 48 dp row of text, checkable for screen readers (A11Y-01). */
+    private CheckedTextView regionItem(Palette colours) {
+        CheckedTextView item = new CheckedTextView(getContext());
+        item.setCheckMarkDrawable(null);
+        item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        item.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        item.setMinHeight(A11y.targetPx(item));
+        int side = dp(16);
+        item.setPadding(side, dp(8), side, dp(8));
+        item.setBackground(SettingsRows.ripple(colours.foreground));
+        return item;
     }
 
     /**
@@ -3107,7 +3184,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private void applyThemeSettings() {
         int theme = frame[THEME];
         themeSettings.setVisibility(theme >= 0 ? VISIBLE : GONE);
-        themeSettings.colour(foreground, dim, frame[ACCENT]);
+        themeSettings.colour(palette);
         themeSettings.show(theme);
     }
 
@@ -3117,7 +3194,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private void applyRecentSettings() {
         int hours = frame[RECENT_WINDOW];
         recentSettings.setVisibility(hours >= 0 ? VISIBLE : GONE);
-        recentSettings.colour(foreground, dim, frame[ACCENT]);
+        recentSettings.colour(palette);
         recentSettings.show(hours);
     }
 
@@ -3134,7 +3211,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         if (daily < 0) {
             return;
         }
-        imageSettings.colour(foreground, dim, frame[ACCENT]);
+        imageSettings.colour(palette);
         if (frame[REGION] != regionShown) {
             regionShown = frame[REGION];
             imageSettings.showRegion(regionName(regionShown));
@@ -3162,7 +3239,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private void applyHiddenApps() {
         boolean offered = frame[HIDDEN_APPS_OFFERED] != 0;
         hiddenApps.setVisibility(offered ? VISIBLE : GONE);
-        hiddenApps.colour(foreground, dim, frame[ACCENT]);
+        hiddenApps.colour(palette);
         long revision = frame[HIDDEN_APPS_REVISION] & 0xFFFF_FFFFL;
         if (offered && settingsShown != 0 && revision != hiddenAppsShown) {
             hiddenAppsShown = revision;
@@ -4580,6 +4657,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      * (WALL-17): the past week's images open over it.
      */
     private native void nativeOpenPastImages();
+
+    private native void nativeRunSetupAgain();
 
     /**
      * What the past week's screen shows as of the last frame (WALL-17): two fields, then seven

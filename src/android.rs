@@ -1900,6 +1900,30 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRese
     shown
 }
 
+/// `void nativeRunSetupAgain()`: Settings → About → "Run setup again" (ADR 0047). Everything
+/// closes and setup covers the home views from Welcome. Does nothing unless the frame offers it.
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRunSetupAgain(
+    env: RawEnv,
+    _views: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        if !launcher.shell().setup_again_offered() {
+            return;
+        }
+        contained(launcher, Feature::Settings, || {
+            launcher.view().settings().run_setup_again();
+        });
+        launcher.frame();
+    });
+}
+
 /// `String nativeRecentDensity(int rows)`: a screen reader chose bigger cards, 2, or more cards,
 /// 3, without a pinch (A11Y-05). The choice is saved, and the cards reflow (ANIM-17). Returns
 /// `null`, or a short message to show when it couldn't be saved. Does nothing unless the cards
@@ -3989,7 +4013,7 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRead
 }
 
 /// How many slots the frame has.
-const FRAME_SLOTS: usize = 184;
+const FRAME_SLOTS: usize = 185;
 /// The first of the slots ADR 0045 adds: its colours, the indicator's bars and what comes and
 /// goes over the home views.
 const PALETTE_SLOTS: usize = 157;
@@ -4132,6 +4156,7 @@ const CLOSE_SLOTS: usize = 104;
 /// | 181 | In how many ms an age shown in Events or Recent says something else, when the host calls `nativeTick`; -1 while none shows (ADR 0046) |
 /// | 182 | How many brief messages Applications has had: when it changes, the host reads `nativeAppsNotice` and shows it (APPS-14, ADR 0047) |
 /// | 183 | 1 when the last removal from Recent was Clear all, so its message says Recent was cleared and no app was stopped (REC-01, REC-08) |
+/// | 184 | 1 while Settings → About offers Run setup again (ADR 0047) |
 fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
     let [events, applications, recent] = frame.pages;
     let menu_items = frame.menu.map_or(0, |menu| {
@@ -4413,6 +4438,7 @@ fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
         frame
             .recent
             .map_or(0, |recent| i32::from(recent.removed_all)),
+        i32::from(frame.setup_again_offered),
     ];
     slots[PALETTE_SLOTS..PALETTE_SLOTS + added.len()].copy_from_slice(&added);
     slots

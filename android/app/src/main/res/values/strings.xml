@@ -201,6 +201,8 @@
     <!-- Settings → Home → Wrap-around: swiping past Recent comes back round to Events, and past
          Events to Recent (HOME-04). -->
     <string name="wrap_around">Wrap-around</string>
+    <!-- Settings → Home: the line below Wrap-around saying what it does (HOME-04, ADR 0045). -->
+    <string name="wrap_around_summary">Swipe past Recent to reach Events</string>
 
     <!-- The Events header's alarm row: when the next alarm rings, e.g. "Alarm 07:00", or
          "Alarm Wed 07:00" when it is more than a day away (EVT-02). %1$s is the time, in the
@@ -470,6 +472,9 @@
     <string name="about_licences">Open-source licences</string>
     <!-- At the top of the licences, before their full texts. -->
     <string name="licences_intro">MeeGone includes the Rust standard library and the crates it is built with, by the Rust Project Developers and others, under the MIT licence or the Apache License 2.0, at your option. Its Unicode tables are © Unicode, Inc., under the Unicode License v3. The full licences follow.</string>
+    <!-- Settings → About: starts first-run setup again, from Welcome (ADR 0047). Back on Welcome
+         leaves it. -->
+    <string name="run_setup_again">Run setup again</string>
     <!-- Settings → About → Reset launcher, and the question it asks first (SET-06). -->
     <string name="reset_launcher">Reset launcher</string>
     <string name="reset_launcher_title">Reset launcher?</string>

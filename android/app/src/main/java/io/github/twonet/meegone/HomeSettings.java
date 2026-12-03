@@ -29,9 +29,7 @@ final class HomeSettings extends LinearLayout {
     private final TextView group;
     private final ChoiceSettings homeTarget;
     private final Switch wrapAround;
-    private int foreground = -1;
-    private int dim = -1;
-    private int accent = -1;
+    private Palette palette;
 
     HomeSettings(Context context, Listener listener) {
         super(context);
@@ -41,7 +39,8 @@ final class HomeSettings extends LinearLayout {
                 listener::homeTarget);
         addView(homeTarget, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         // A click, unlike a change of state, comes only from the user.
-        wrapAround = SettingsRows.switchRow(this, R.string.wrap_around);
+        wrapAround = SettingsRows.switchRow(this, R.string.wrap_around,
+                R.string.wrap_around_summary);
         wrapAround.setOnClickListener(view -> listener.wrapAround(wrapAround.isChecked()));
     }
 
@@ -57,15 +56,13 @@ final class HomeSettings extends LinearLayout {
     }
 
     /** The theme's colours (THEME-03). */
-    void colour(int foreground, int dim, int accent) {
-        homeTarget.colour(foreground, dim, accent);
-        if (foreground == this.foreground && dim == this.dim && accent == this.accent) {
+    void colour(Palette palette) {
+        homeTarget.colour(palette);
+        if (palette == null || palette.equals(this.palette)) {
             return;
         }
-        this.foreground = foreground;
-        this.dim = dim;
-        this.accent = accent;
-        group.setTextColor(dim);
-        SettingsRows.colourSwitch(wrapAround, foreground, dim, accent);
+        this.palette = palette;
+        group.setTextColor(palette.dim);
+        SettingsRows.colourSwitch(wrapAround, palette);
     }
 }

@@ -59,6 +59,9 @@ pub struct Setup {
     pub notifications_put_off: bool,
     /// "Not now" on usage access (ONB-02).
     pub usage_put_off: bool,
+    /// Started again from Settings → About after it was finished (ADR 0047): Back on Welcome
+    /// ends it, and the lock-screen image's step starts as the image is.
+    pub again: bool,
 }
 
 impl Setup {
@@ -67,6 +70,7 @@ impl Setup {
             step: SetupStep::Welcome,
             notifications_put_off: false,
             usage_put_off: false,
+            again: false,
         }
     }
 }
@@ -118,6 +122,11 @@ pub enum SettingsIntent {
     /// answer to the banner (ONB-04); on notification or usage access it answers that item.
     /// Setup ends once both are answered, granted or put off.
     SetupNotNow(AccessItem),
+    /// Settings → About → "Run setup again" (ADR 0047): setup starts again at Welcome, though it
+    /// was finished, and ends as it does the first time, or with Back on Welcome. It is an
+    /// action, not an option, so it saves nothing until setup finishes. The shell closes
+    /// everything first.
+    RunSetupAgain,
 }
 
 /// One day in milliseconds.
@@ -175,7 +184,8 @@ impl SettingsHolder {
     /// the system reports: the default-home step once MeeGone holds the role, as after the
     /// system's dialog, and the end once both accesses are answered (ADR 0036).
     fn follow_setup(&mut self, finished_by: Option<u64>) {
-        if self.setup_finished || setup_done(finished_by, self.system.installed_ms()) {
+        let again = self.state.setup.is_some_and(|setup| setup.again);
+        if !again && (self.setup_finished || setup_done(finished_by, self.system.installed_ms())) {
             self.state.setup = None;
             return;
         }
@@ -253,6 +263,17 @@ impl SettingsHolder {
                 self.refresh();
             }
             _ => {}
+        }
+    }
+
+    /// Starts setup again at Welcome, unless it shows already (ADR 0047).
+    fn run_setup_again(&mut self) {
+        if self.state.setup.is_none() {
+            self.state.setup = Some(Setup {
+                again: true,
+                ..Setup::start()
+            });
+            self.refresh();
         }
     }
 
@@ -364,10 +385,12 @@ impl StateHolder for SettingsHolder {
             SettingsIntent::ResetLauncher => self.reset(),
             SettingsIntent::SetupContinue => self.advance(),
             SettingsIntent::SetupNotNow(item) => self.not_now(item),
+            SettingsIntent::RunSetupAgain => self.run_setup_again(),
         }
     }
 
-    /// Back in setup returns to the previous step; on Welcome there is none (ONB-01).
+    /// Back in setup returns to the previous step. On Welcome there is none, so the first
+    /// setup stays, and one run again from Settings ends, saving nothing (ONB-01, ADR 0047).
     fn on_back(&mut self) -> bool {
         let Some(setup) = self.state.setup else {
             return false;
@@ -375,6 +398,10 @@ impl StateHolder for SettingsHolder {
         match self.previous_step(setup.step) {
             Some(step) => {
                 self.state.setup = Some(Setup { step, ..setup });
+                true
+            }
+            None if setup.again => {
+                self.state.setup = None;
                 true
             }
             None => false,
@@ -661,9 +688,81 @@ mod tests {
                 step: SetupStep::Welcome,
                 notifications_put_off: false,
                 usage_put_off: false,
+                again: false,
             })
         );
         assert_eq!(store.get().setup_install_ms, None);
+    }
+
+    /// A fresh install whose setup was finished, with both accesses allowed.
+    fn finished_setup() -> (Fakes, Arc<PersistentSettingsStore>, SettingsHolder) {
+        let (fakes, store, mut holder) = fresh_install(|fakes| {
+            *fakes.notifications.access.lock().unwrap() = Access::Granted;
+            *fakes.usage.access.lock().unwrap() = Access::Granted;
+        });
+        holder.handle(SettingsIntent::SetupContinue);
+        holder.handle(SettingsIntent::SetupContinue);
+        holder.handle(SettingsIntent::SetupContinue);
+        assert_eq!(holder.state().setup, None);
+        assert_eq!(store.get().setup_install_ms, Some(INSTALLED_MS));
+        (fakes, store, holder)
+    }
+
+    #[test]
+    fn setup_run_again_starts_at_welcome_and_finishes_as_the_first_time() {
+        // ADR 0047
+        let (_, store, mut holder) = finished_setup();
+
+        holder.handle(SettingsIntent::RunSetupAgain);
+        assert_eq!(step(&holder), Some(SetupStep::Welcome));
+        assert!(holder.state().setup.unwrap().again);
+        holder.handle(SettingsIntent::Refresh);
+        assert_eq!(
+            step(&holder),
+            Some(SetupStep::Welcome),
+            "being finished before doesn't end it"
+        );
+
+        holder.handle(SettingsIntent::SetupContinue);
+        holder.handle(SettingsIntent::SetupContinue);
+        holder.handle(SettingsIntent::SetupContinue);
+        assert_eq!(holder.state().setup, None, "both accesses are allowed");
+        assert_eq!(store.get().setup_install_ms, Some(INSTALLED_MS));
+        holder.handle(SettingsIntent::Refresh);
+        assert_eq!(holder.state().setup, None, "and it doesn't come back");
+    }
+
+    #[test]
+    fn back_on_welcome_ends_setup_run_again_but_never_the_first() {
+        // ONB-01, ADR 0047
+        let (_, _, mut first) = fresh_install(|_| {});
+        assert!(!first.on_back());
+        assert_eq!(step(&first), Some(SetupStep::Welcome));
+
+        let (_, store, mut holder) = finished_setup();
+        let saved = store.get();
+        holder.handle(SettingsIntent::RunSetupAgain);
+        holder.handle(SettingsIntent::SetupContinue);
+        assert!(holder.on_back(), "back to Welcome");
+        assert_eq!(step(&holder), Some(SetupStep::Welcome));
+
+        assert!(holder.on_back());
+        assert_eq!(holder.state().setup, None);
+        holder.handle(SettingsIntent::Refresh);
+        assert_eq!(holder.state().setup, None);
+        assert_eq!(store.get(), saved, "nothing saved");
+    }
+
+    #[test]
+    fn setup_run_again_while_it_shows_changes_nothing() {
+        // ADR 0047
+        let (_, _, mut holder) = fresh_install(|_| {});
+        holder.handle(SettingsIntent::SetupContinue);
+        let before = holder.state().setup;
+
+        holder.handle(SettingsIntent::RunSetupAgain);
+
+        assert_eq!(holder.state().setup, before);
     }
 
     #[test]

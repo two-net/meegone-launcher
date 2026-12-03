@@ -163,6 +163,11 @@ impl SettingsView {
     pub fn reset_launcher_confirmed(&self) {
         self.dispatch.send(SettingsIntent::ResetLauncher);
     }
+
+    /// "Run setup again" (ADR 0047).
+    pub fn run_setup_again(&self) {
+        self.dispatch.send(SettingsIntent::RunSetupAgain);
+    }
 }
 
 impl View for SettingsView {

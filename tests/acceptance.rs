@@ -5844,6 +5844,59 @@ fn ac01_given_a_fresh_install_on_wifi_when_every_setup_default_is_accepted_then_
 }
 
 #[test]
+fn onb01_run_setup_again_from_settings() {
+    // ADR 0047: Settings → About → Run setup again goes through setup as on a fresh install,
+    // with the image's step as the image is, and Back on Welcome leaves it.
+    let (mut launcher, _) = on_a_phone(&Fakes::after_setup());
+    launcher.dispatch(ShellIntent::Resumed);
+    launcher.dispatch(ShellIntent::OpenSettings);
+    let frame = launcher.frame();
+    assert_eq!(frame.setup, None);
+    assert!(frame.setup_again_offered);
+
+    launcher.view().settings().run_setup_again();
+    let frame = launcher.frame();
+    assert_eq!(
+        frame.setup.map(|setup| setup.step),
+        Some(SetupStep::Welcome)
+    );
+    assert!(!frame.settings_open, "everything closed under it");
+    assert!(!frame.setup_again_offered);
+
+    launcher.dispatch(ShellIntent::Back);
+    let frame = launcher.frame();
+    assert_eq!(frame.setup, None, "Back on Welcome leaves it");
+    assert_eq!(launcher.shell().state().current, HomeView::Applications);
+
+    launcher.view().settings().run_setup_again();
+    launcher.view().setup().continue_tapped();
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::DefaultHome);
+    let frame = launcher.frame();
+    assert_eq!(
+        frame.setup.map(|setup| setup.step),
+        Some(SetupStep::LockScreenImage)
+    );
+    assert_eq!(
+        frame.setup_image_switch,
+        Some(DailyImage::Off),
+        "the daily image is off, so its switch starts off"
+    );
+    launcher.view().setup().continue_tapped();
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::Notifications);
+    launcher.view().setup().not_now_tapped(AccessItem::Usage);
+    let frame = launcher.frame();
+    assert_eq!(frame.setup, None);
+    assert_eq!(frame.daily_image, Some(DailyImage::Off), "left as it was");
+    assert!(frame.setup_again_offered);
+}
+
+#[test]
 fn onb01_setup_is_welcome_the_default_home_app_the_lock_screen_image_and_access_without_a_theme_question()
  {
     // Issue #35: ONB-01, ONB-05. At most four screens; System applies by default.
