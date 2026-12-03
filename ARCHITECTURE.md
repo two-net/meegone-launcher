@@ -535,7 +535,7 @@ The skeleton is from issue #1; the Android host and the home-app role from #4; t
 - **Drawing.** The home views, their carousel, the view indicator, the return-home motion, the home menu, the Applications grid, its edit mode, its folders, search, Settings' Hidden apps, Recent's time window, the daily image's switch, "Update now", the pause, "Show card in Events", "Use mobile data", "Daily image unavailable", the status line and the reset, the pin and "Choose from the past week", the Events header and notifications, the image-of-the-day card, the image details screen, the past week's images, Recent's cards, their pinch and close mode, the theme cross-fade, the whole of Settings, first-run setup and the home-app banner are drawn (ADR 0006 to ADR 0008, ADR 0010, ADR 0014 to ADR 0017, ADR 0019 to ADR 0026, ADR 0029 to ADR 0033, ADR 0035, ADR 0036). Expanded groups' action buttons (EVT-14, Could) come with a later issue.
   - The pages, the carousel, the safe area, the menu, Settings, the Applications columns and Recent's columns adapt (HOME-12, APPS-02, REC-05).
   - Edit mode's "Sort A–Z" (APPS-14, Could) and folders' category names (FOLD-07, Could) come with later issues.
-- **The launcher icon.** There isn't one yet, so Android shows its default. An original icon, recorded in `ASSETS.md`, is needed before release (ADR 0037, `RELEASING.md`).
+- **The launcher icon.** MeeGone's own adaptive icon, with a one-colour layer for themed icons, is recorded in `ASSETS.md` (ADR 0045).
 
 ## Adding a crate
 
