@@ -322,7 +322,11 @@
     <string name="image_more_info">More info</string>
     <!-- The image details screen: opens Settings at its Lock-screen image group (WALL-15). -->
     <string name="image_open_settings">Settings</string>
-    <!-- The image details screen's row that opens the past week's images, and that screen's
+    <!-- The note at the foot of the image details screen, saying what MeeGone does with the
+         image (WALL-15, ADR 0045). It must not name the image's source: the attribution above
+         does (LEGAL-03). -->
+    <string name="image_details_note">MeeGone sets this image as your lock-screen wallpaper. The lock screen itself stays the system\'s, and nothing about it leaves this phone.</string>
+    <!-- The image details screen's pill that opens the past week's images, and that screen's
          name and title (WALL-17). -->
     <string name="image_past_week">Past week</string>
     <!-- Settings → Lock-screen image: the same, while the daily image is on (WALL-17). -->

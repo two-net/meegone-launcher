@@ -938,7 +938,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 nativeImageDetailsSettings();
                 apply();
             }
-        });
+        }, this::goBack);
         detailsLayer = sheet(imageDetails);
 
         settings = new LinearLayout(context);
@@ -1142,7 +1142,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 apply();
                 toast(message);
             }
-        });
+        }, this::goBack);
         pastLayer = sheet(pastImages);
 
         // Above every other screen, until setup is finished (ONB-01, ADR 0036).
@@ -1330,7 +1330,9 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 safe.bottom + toastMargin);
         toastView.setLayoutParams(toastParams);
         settings.setPadding(safe.left, safe.top, safe.right, safe.bottom);
-        imageDetails.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+        // The image reaches the screen's top, under the status bar; Back keeps clear of it.
+        imageDetails.setPadding(safe.left, 0, safe.right, safe.bottom);
+        imageDetails.setTopInset(safe.top);
         pastImages.setPadding(safe.left, safe.top, safe.right, safe.bottom);
         setup.setPadding(safe.left, safe.top, safe.right, safe.bottom);
         LayoutParams bannerParams = (LayoutParams) bannerLayer.getLayoutParams();
@@ -2403,7 +2405,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         if (imageDetailsShown == 0) {
             return;
         }
-        imageDetails.colour(foreground, dim, surface, frame[ACCENT]);
+        imageDetails.colour(palette);
         int revision = frame[IMAGE_DETAILS_REVISION];
         if (revision >= 0 && revision != imageDetailsRead) {
             imageDetailsRead = revision;
@@ -2435,7 +2437,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         if (pastImagesShown == 0) {
             return;
         }
-        pastImages.colour(foreground, dim, surface, frame[ACCENT]);
+        pastImages.colour(palette);
         int revision = frame[PAST_IMAGES_REVISION];
         if (revision >= 0 && revision != pastImagesRead) {
             pastImagesRead = revision;
