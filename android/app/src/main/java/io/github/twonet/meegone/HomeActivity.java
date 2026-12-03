@@ -147,6 +147,7 @@ public final class HomeActivity extends Activity {
     @Override
     protected void onPause() {
         bridge.clearActivity(this);
+        views.onPaused();
         super.onPause();
     }
 

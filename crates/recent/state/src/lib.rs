@@ -12,6 +12,7 @@ use std::sync::Arc;
 use meegone_core_data::{
     AppsAdapter, DataError, RecentUse, Settings, SettingsStore, SystemConfigAdapter, UsageAdapter,
 };
+pub use meegone_core_state::Age;
 use meegone_core_state::{
     Access, App, AppId, Problem, ProfileId, RecentDensity, RecentWindow, Rect, StateHolder,
 };
@@ -32,36 +33,6 @@ const DAY_MS: u64 = 24 * HOUR_MS;
 /// A removal older than this is forgotten when Recent next saves one: the longest window Recent
 /// can show, three days (REC-11), holds no use from before it, so it hides nothing (PRIV-03).
 pub const REMOVALS_KEPT_MS: u64 = 3 * DAY_MS;
-
-/// How long ago an app was last used, as its card says (REC-04). Each unit counts whole ones.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Age {
-    /// Under a minute ago, or a time the clock hasn't reached.
-    #[default]
-    JustNow,
-    /// Under an hour ago.
-    Minutes(u32),
-    /// Under a day ago.
-    Hours(u32),
-    Days(u32),
-}
-
-impl Age {
-    /// The age at `now_ms` of a use at `last_used_ms`.
-    pub fn between(last_used_ms: u64, now_ms: u64) -> Age {
-        let ago = now_ms.saturating_sub(last_used_ms);
-        let whole = |unit: u64| u32::try_from(ago / unit).unwrap_or(u32::MAX);
-        if ago < MINUTE_MS {
-            Age::JustNow
-        } else if ago < HOUR_MS {
-            Age::Minutes(whole(MINUTE_MS))
-        } else if ago < DAY_MS {
-            Age::Hours(whole(HOUR_MS))
-        } else {
-            Age::Days(whole(DAY_MS))
-        }
-    }
-}
 
 /// How many cards each row holds on a phone with `density`: three, or two for bigger cards. It is
 /// also how many rows of cards one phone screen shows (REC-05: 3×3 or 2×2).
@@ -177,6 +148,10 @@ pub enum RecentIntent {
     /// How far back the cards go, chosen in Settings → Recent → Time window (REC-11). The choice
     /// is saved and the cards follow it at once (SET-03).
     SetWindow(RecentWindow),
+    /// The clock moved on: each card's age is counted again, and a card whose use is now
+    /// outside the time window goes, without reading the uses again (REC-04, REC-11,
+    /// ADR 0046).
+    Tick,
     /// Settings → Reset launcher (SET-06): the cards' size and the time window go back to
     /// their defaults, apps removed from Recent may show again, and close mode ends, in one
     /// save. A failed save changes nothing and says why.
@@ -274,6 +249,18 @@ impl RecentHolder {
             state: RecentState::default(),
             catalogue: None,
         }
+    }
+
+    /// Counts each card's age again at the clock's time, and lets go of a card whose use is
+    /// now outside the time window. Close mode ends with the last card (REC-07).
+    fn tick(&mut self) {
+        let now = self.system.now_ms();
+        let since = now.saturating_sub(u64::from(self.state.window.hours()) * HOUR_MS);
+        self.state.cards.retain(|card| card.last_used_ms >= since);
+        for card in &mut self.state.cards {
+            card.age = Age::between(card.last_used_ms, now);
+        }
+        self.state.close_mode &= self.state.shows_cards();
     }
 
     fn refresh(&mut self) {
@@ -408,6 +395,7 @@ impl StateHolder for RecentHolder {
     fn handle(&mut self, intent: RecentIntent) {
         match intent {
             RecentIntent::Refresh => self.refresh(),
+            RecentIntent::Tick => self.tick(),
             RecentIntent::AppsChanged => {
                 self.catalogue = None;
                 self.refresh();
@@ -908,6 +896,34 @@ mod tests {
 
         holder.handle(RecentIntent::SetWindow(RecentWindow::TwentyFourHours));
         assert_eq!(packages(&holder), ["mail"]);
+    }
+
+    #[test]
+    fn a_tick_ages_the_cards_and_lets_go_of_one_past_the_window_without_reading_the_uses() {
+        // REC-04, REC-11, ADR 0046
+        let (fakes, _, mut holder) = setup(vec![used("mail", 0), used("maps", 23)]);
+        holder.handle(RecentIntent::Refresh);
+        assert_eq!(holder.state().cards[0].age, Age::JustNow);
+        holder.handle(RecentIntent::EnterCloseMode);
+        // The uses are no longer read: a tick works from the cards it has.
+        fakes.usage.uses.lock().unwrap().clear();
+
+        *fakes.system.now_ms.lock().unwrap() = NOW + 5 * MINUTE_MS;
+        holder.handle(RecentIntent::Tick);
+        assert_eq!(packages(&holder), ["mail", "maps"]);
+        assert_eq!(holder.state().cards[0].age, Age::Minutes(5));
+        assert_eq!(holder.state().cards[1].age, Age::Hours(23));
+
+        *fakes.system.now_ms.lock().unwrap() = NOW + HOUR_MS + 1;
+        holder.handle(RecentIntent::Tick);
+        assert_eq!(packages(&holder), ["mail"]);
+        assert!(holder.state().close_mode);
+
+        *fakes.system.now_ms.lock().unwrap() = NOW + 25 * HOUR_MS;
+        holder.handle(RecentIntent::Tick);
+        assert!(holder.state().cards.is_empty());
+        // Close mode needs cards (REC-07).
+        assert!(!holder.state().close_mode);
     }
 
     #[test]

@@ -75,9 +75,6 @@ final class RecentList extends LinearLayout {
     static final int ROWS = 9;
     private static final int WORK = 1;
     private static final int UNAVAILABLE = 2;
-    private static final int MINUTES = 1;
-    private static final int HOURS = 2;
-    private static final int DAYS = 3;
     /** Body text (SRS 5.2). */
     private static final float BODY_SP = 15f;
     private static final int MEDIUM = 500;
@@ -801,10 +798,10 @@ final class RecentList extends LinearLayout {
             available = (flags & UNAVAILABLE) == 0;
 
             label.setText(name);
-            age.setText(ago(res, unit, count, false));
+            age.setText(Ages.ago(res, unit, count, false));
             spoken = A11y.appName(res, name, (flags & WORK) != 0);
             String described = res.getString(R.string.recent_card_description, spoken,
-                    ago(res, unit, count, true));
+                    Ages.ago(res, unit, count, true));
             setContentDescription(available
                     ? described
                     : res.getString(R.string.described_state, described,
@@ -1030,24 +1027,5 @@ final class RecentList extends LinearLayout {
             icon.setColorFilter(greyed ? GREYED : null);
             icon.draw(canvas);
         }
-    }
-
-    /** How long ago an app was used, in short or, for screen readers, in words (REC-04). */
-    private static String ago(Resources res, int unit, int count, boolean spoken) {
-        int plural;
-        switch (unit) {
-            case MINUTES:
-                plural = spoken ? R.plurals.recent_minutes_ago_spoken : R.plurals.recent_minutes_ago;
-                break;
-            case HOURS:
-                plural = spoken ? R.plurals.recent_hours_ago_spoken : R.plurals.recent_hours_ago;
-                break;
-            case DAYS:
-                plural = spoken ? R.plurals.recent_days_ago_spoken : R.plurals.recent_days_ago;
-                break;
-            default:
-                return res.getString(R.string.recent_just_now);
-        }
-        return res.getQuantityString(plural, count, count);
     }
 }

@@ -324,9 +324,9 @@
     <string name="recent_access_allow">Allow</string>
     <!-- Recent with usage access and no app used lately (REC-10). -->
     <string name="recent_empty">No recent apps</string>
-    <!-- How long ago an app was last used, below its label on its Recent card (REC-04). It
-         never says the app is running or closed (REC-01). %d is how many minutes, hours or
-         days. -->
+    <!-- How long ago an app was last used, below its label on its Recent card (REC-04), or a
+         notification was posted, on its row in Events (EVT-04). It never says an app is running
+         or closed (REC-01). %d is how many minutes, hours or days. -->
     <string name="recent_just_now">Just now</string>
     <plurals name="recent_minutes_ago">
         <item quantity="one">%d min ago</item>

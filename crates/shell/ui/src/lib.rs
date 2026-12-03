@@ -492,6 +492,9 @@ pub struct HomeFrame {
     pub indicator_bars: [u8; 3],
     /// What comes and goes over the home views (ADR 0045).
     pub presences: PresenceFrame,
+    /// In how many ms an age shown says something else, when the host sends
+    /// [`ShellIntent::Tick`], or `None` while no age shows (ADR 0046).
+    pub tick_in_ms: Option<u64>,
 }
 
 /// The colours ADR 0045 adds to SRS 5.3's, as the host draws them.
@@ -986,6 +989,7 @@ impl ShellView {
                 ((rest + (1.0 - rest) * near) * 255.0).round() as u8
             }),
             presences: PresenceFrame::of(&state.presences),
+            tick_in_ms: shell.next_tick_ms(),
         }
     }
 

@@ -271,7 +271,9 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private static final int MENU_SCALE = 178; // ten-thousandths
     private static final int DIALOG_SCALE = 179; // ten-thousandths
     private static final int RISE = 180; // how far a pill or a message rises, in 1/100 dp
-    private static final int FRAME_SIZE = 181;
+    // The ages shown in Events and Recent (ADR 0046):
+    private static final int TICK_IN_MS = 181; // when one says something else, or -1
+    private static final int FRAME_SIZE = 182;
     /** The parts of MeeGone that fail on their own, as the Rust app's {@code Feature} numbers them. */
     private static final int FEATURE_APPLICATIONS = 0;
     private static final int FEATURE_EVENTS = 1;
@@ -404,6 +406,16 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      * sight (PERF-02, ADR 0041).
      */
     private boolean fullyDrawn;
+    /** Whether MeeGone is in the foreground, so the ages shown may tick (ADR 0046). */
+    private boolean resumed;
+    /**
+     * Counts the ages shown again when the frame says one says something else: never in the
+     * background, and never by waking the device (PWR-02, ADR 0046).
+     */
+    private final Runnable tick = () -> {
+        nativeTick();
+        apply();
+    };
     /** Whether {@link #idle} waits for the main thread to have nothing to do. */
     private boolean idleAsked;
     /**
@@ -1219,8 +1231,16 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
 
     /** MeeGone came to the foreground; another activity may have moved the carousel. */
     void onResumed() {
+        resumed = true;
         sendLayout();
         apply();
+    }
+
+    /** MeeGone left the foreground: nothing ticks, and a brief message goes (ADR 0046). */
+    void onPaused() {
+        resumed = false;
+        removeCallbacks(tick);
+        toastView.dismiss();
     }
 
     /** The Rust app changed what shows without a touch or a frame, such as after Home. */
@@ -1952,6 +1972,11 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         }
         ring.colour(frame[ACCENT], background);
         followLayers();
+        removeCallbacks(tick);
+        if (resumed && frame[TICK_IN_MS] >= 0) {
+            // A little after the change, so the clock has passed it.
+            postDelayed(tick, frame[TICK_IN_MS] + 20L);
+        }
         if (frame[ANIMATING] != 0 && !framePosted && isAttachedToWindow()) {
             framePosted = true;
             Choreographer.getInstance().postFrameCallback(this);
@@ -4391,6 +4416,9 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
 
     /** A new thumbnail is about to fade in over the card's old one (ANIM-22). */
     private native void nativeNewImageShown();
+
+    /** The time {@link #TICK_IN_MS} gave has come: the ages shown are counted again. */
+    private native void nativeTick();
 
     /** One of MeeGone's dialogs shows, or it went: its scrim and card follow (ANIM-27). */
     private native void nativeDialogShown(boolean shown);

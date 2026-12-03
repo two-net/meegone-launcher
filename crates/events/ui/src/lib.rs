@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use std::fmt;
 use std::sync::Arc;
 
+pub use meegone_core_ui::Age;
 use meegone_core_ui::{Dispatch, Rgb, Slot, Tokens, View};
 pub use meegone_events_state::EventsHeader;
 use meegone_events_state::{
@@ -66,6 +67,8 @@ pub struct EventsRow {
     /// notification's title and text, empty while it is expanded, or the notification's own.
     pub title: String,
     pub text: String,
+    /// How long ago its newest notification, or the notification, was posted (EVT-04).
+    pub age: Age,
 }
 
 impl fmt::Debug for EventsRow {
@@ -81,6 +84,7 @@ impl fmt::Debug for EventsRow {
             .field("work", &self.work)
             .field("accent", &self.accent)
             .field("count", &self.count)
+            .field("age", &self.age)
             .field("title", &"<redacted>")
             .field("text", &"<redacted>")
             .finish()
@@ -106,6 +110,8 @@ struct Told {
     expanded: Option<GroupId>,
     access: Access,
     tokens: Option<Tokens>,
+    /// The time the rows' ages were counted at.
+    now_ms: u64,
     mode: EventsListMode,
     rows: Vec<EventsRow>,
     keys: Vec<RowKey>,
@@ -139,6 +145,7 @@ impl EventsView {
                 groups: Arc::new([]),
                 expanded: None,
                 access: Access::Missing,
+                now_ms: 0,
                 tokens: None,
                 mode: EventsListMode::Explainer,
                 rows: Vec::new(),
@@ -177,9 +184,11 @@ impl EventsView {
             && told.expanded == state.expanded
             && told.access == state.access
             && told.tokens.as_ref() == Some(tokens)
+            && told.now_ms == state.now_ms
         {
             return told.revision;
         }
+        told.now_ms = state.now_ms;
         told.groups = Arc::clone(&state.groups);
         told.expanded = state.expanded.clone();
         told.access = state.access;
@@ -194,7 +203,7 @@ impl EventsView {
         let rows: Vec<EventsRow> = rows_kept(&told.read.borrow(), &keys)
             .into_iter()
             .zip(&list)
-            .map(|(from, list_row)| row(from, list_row, tokens))
+            .map(|(from, list_row)| row(from, list_row, tokens, state.now_ms))
             .collect();
         if mode != told.mode || rows != told.rows {
             told.revision = told.revision.wrapping_add(1);
@@ -290,7 +299,7 @@ impl EventsView {
 }
 
 /// `list_row`'s row, which was at `from` in the rows the host last read.
-fn row(from: Option<usize>, list_row: &ListRow<'_>, tokens: &Tokens) -> EventsRow {
+fn row(from: Option<usize>, list_row: &ListRow<'_>, tokens: &Tokens, now_ms: u64) -> EventsRow {
     let group = list_row.group;
     // A group's row says what its newest notification says, unless its notifications show
     // below it.
@@ -315,6 +324,13 @@ fn row(from: Option<usize>, list_row: &ListRow<'_>, tokens: &Tokens) -> EventsRo
         count,
         title: said.map(|n| n.title.clone()).unwrap_or_default(),
         text: said.map(|n| n.text.clone()).unwrap_or_default(),
+        age: Age::between(
+            list_row
+                .notification
+                .unwrap_or_else(|| group.latest())
+                .posted_at_ms,
+            now_ms,
+        ),
     }
 }
 

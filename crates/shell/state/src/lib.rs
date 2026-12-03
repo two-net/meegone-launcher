@@ -43,7 +43,7 @@ use meegone_core_state::motion::{
     VIEW_FLING_VELOCITY_DP,
 };
 use meegone_core_state::{
-    Access, App, AppId, RecentDensity, Store, Theme, ThemeHolder, ThemeIntent,
+    Access, Age, App, AppId, RecentDensity, Store, Theme, ThemeHolder, ThemeIntent,
 };
 use meegone_events_state::{
     EventsHolder, EventsIntent, GroupId, NotificationGroup, RowKey, RowTarget, rows_came_or_went,
@@ -358,6 +358,10 @@ pub enum ShellIntent {
     /// another app or a settings screen. The default home app, the day or the language may have
     /// changed (HOME-01, ONB-04, EVT-01).
     Resumed,
+    /// The clock reached [`HomeShell::next_tick_ms`]: the ages shown in Events and Recent are
+    /// counted again, without reading the notifications or the uses (EVT-04, REC-04,
+    /// ADR 0046).
+    Tick,
     /// The home is back on screen after an app or a system screen covered it (HOME-06). `home`
     /// is true when the system Home action brought it back, and false when the app closed or
     /// the user switched back another way. Sent after `Resumed`.
@@ -885,6 +889,10 @@ impl HomeShell {
             }
             ShellIntent::ChooseMenuItem(item) => self.choose(item),
             ShellIntent::OpenSettings => self.open_settings(None),
+            ShellIntent::Tick => {
+                self.events.dispatch(EventsIntent::Tick);
+                self.recent.dispatch(RecentIntent::Tick);
+            }
             ShellIntent::Resumed => {
                 self.settings.dispatch(SettingsIntent::Refresh);
                 // The day or the language may have changed while MeeGone was away (EVT-01), and
@@ -1433,6 +1441,50 @@ impl HomeShell {
     }
 
     /// Whether Recent shows its cards on screen with nothing covering them.
+    /// How long from now until an age shown says something else, in ms, or `None` while none
+    /// shows: the host ticks then, once, and asks again (ADR 0046). Only Events' rows while
+    /// Events shows uncovered, and Recent's cards while Recent shows them, count: nothing
+    /// ticks out of sight, and nothing wakes the device (PWR-02).
+    pub fn next_tick_ms(&self) -> Option<u64> {
+        if self.covered() || self.setup_shown() {
+            return None;
+        }
+        let now = self.system.now_ms();
+        match self.state.current {
+            HomeView::Events => {
+                let events = self.events.state();
+                self.events
+                    .contain(|| {
+                        events
+                            .rows()
+                            .iter()
+                            .map(|row| {
+                                let posted = row
+                                    .notification
+                                    .unwrap_or_else(|| row.group.latest())
+                                    .posted_at_ms;
+                                Age::next_change_ms(posted, now)
+                            })
+                            .min()
+                    })
+                    .flatten()
+            }
+            HomeView::Recent => {
+                let recent = self.recent.state();
+                self.recent
+                    .contain(|| {
+                        recent
+                            .cards
+                            .iter()
+                            .map(|card| Age::next_change_ms(card.last_used_ms, now))
+                            .min()
+                    })
+                    .flatten()
+            }
+            HomeView::Applications => None,
+        }
+    }
+
     fn recent_cards_offered(&self) -> bool {
         self.state.current == HomeView::Recent
             && self.recent.contain(|| self.recent.state().shows_cards()) == Some(true)
@@ -2572,6 +2624,41 @@ mod tests {
         shell.dispatch(ShellIntent::AppsChanged);
 
         assert_eq!(shell.events().state().groups[0].label, "Email");
+    }
+
+    #[test]
+    fn the_ages_tick_on_the_minute_only_while_they_show_and_nothing_moves() {
+        // EVT-04, REC-04, ADR 0046
+        const MINUTE: u64 = 60_000;
+        let start = 1_000 * 24 * 60 * MINUTE;
+        let fakes = Fakes::after_setup();
+        *fakes.system.now_ms.lock().unwrap() = start;
+        *fakes.notifications.access.lock().unwrap() = Access::Granted;
+        *fakes.notifications.active.lock().unwrap() = vec![Notification {
+            posted_at_ms: start - 90_000,
+            ..notification("m1", "mail")
+        }];
+        let mut shell = HomeShell::compose(fakes.platform());
+        // Applications shows no age.
+        assert_eq!(shell.next_tick_ms(), None);
+
+        shell.dispatch(ShellIntent::Swipe(Direction::Previous));
+        assert_eq!(shell.state().current, HomeView::Events);
+        // A minute and a half ago: "1 minute ago" until two minutes.
+        assert_eq!(shell.next_tick_ms(), Some(30_000));
+        let groups = shell.events().state().groups.clone();
+
+        *fakes.system.now_ms.lock().unwrap() = start + 30_000;
+        shell.dispatch(ShellIntent::Tick);
+        assert_eq!(shell.events().state().now_ms, start + 30_000);
+        assert_eq!(shell.next_tick_ms(), Some(MINUTE));
+        // The notifications weren't read again, so nothing comes or goes.
+        assert!(Arc::ptr_eq(&groups, &shell.events().state().groups));
+        assert!(!shell.state().events_change.animating);
+
+        // Covered, nothing ticks.
+        shell.dispatch(ShellIntent::OpenSettings);
+        assert_eq!(shell.next_tick_ms(), None);
     }
 
     #[test]

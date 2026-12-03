@@ -122,8 +122,48 @@ fn each_group_shows_its_app_its_count_and_its_newest_notification() {
             count: 2,
             title: "Anna".into(),
             text: "See you at eight".into(),
+            age: Age::JustNow,
         }]
     );
+}
+
+#[test]
+fn each_row_says_how_long_ago_and_moves_on_with_the_clock() {
+    // EVT-04, ADR 0046: a group says its newest notification's age, an item row its own.
+    const MINUTE: u64 = 60_000;
+    let (mut view, _) = view();
+    let groups: Arc<[NotificationGroup]> = vec![group(
+        Some(mail()),
+        "mail",
+        vec![
+            notification("m2", "mail", 10 * MINUTE),
+            notification("m1", "mail", 0),
+        ],
+    )]
+    .into();
+    let mut events = EventsState {
+        access: Access::Granted,
+        groups: Arc::clone(&groups),
+        now_ms: 12 * MINUTE,
+        ..EventsState::default()
+    };
+    let first = view.show_list(&events, &LIGHT);
+    assert_eq!(view.rows()[0].age, Age::Minutes(2));
+
+    events.expanded = Some(groups[0].id());
+    view.show_list(&events, &LIGHT);
+    let ages: Vec<Age> = view.rows().iter().map(|row| row.age).collect();
+    assert_eq!(ages, [Age::Minutes(2), Age::Minutes(2), Age::Minutes(12)]);
+
+    // The clock ticks: same groups, new ages, a new revision for the host to read.
+    events.expanded = None;
+    view.show_list(&events, &LIGHT);
+    events.now_ms = 75 * MINUTE;
+    let later = view.show_list(&events, &LIGHT);
+    assert_ne!(later, first);
+    assert_eq!(view.rows()[0].age, Age::Hours(1));
+    // The same row kept its place, so nothing moves.
+    assert_eq!(view.rows()[0].from, Some(0));
 }
 
 #[test]

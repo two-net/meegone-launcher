@@ -233,6 +233,9 @@ pub struct EventsState {
     /// A notification's or a group's long-press menu, while it is open (EVT-08).
     pub menu: Option<NotificationMenu>,
     pub problem: Option<Problem>,
+    /// The time each row's age is counted at, in ms since the epoch: when the notifications
+    /// were last read, or the clock last ticked (EVT-04, ADR 0046).
+    pub now_ms: u64,
 }
 
 impl EventsState {
@@ -312,6 +315,9 @@ pub enum EventsIntent {
     /// The user tapped Clear: every clearable notification shown goes (EVT-07). Ongoing ones
     /// were never shown, so they stay (EVT-05, AC-12).
     Clear,
+    /// The clock moved on: each row's age is counted again, without reading the notifications
+    /// (EVT-04, ADR 0046).
+    Tick,
 }
 
 pub struct EventsHolder {
@@ -377,6 +383,7 @@ impl EventsHolder {
 
     /// Without access there is nothing to read, but the header stays (EVT-03).
     fn refresh_notifications(&mut self) {
+        self.state.now_ms = self.system.now_ms();
         let access = self.notifications.access();
         self.state.access = access;
         if access == Access::Missing {
@@ -562,6 +569,7 @@ impl StateHolder for EventsHolder {
             EventsIntent::CloseMenu => self.state.menu = None,
             EventsIntent::ChooseMenuItem(item) => self.choose(item),
             EventsIntent::Clear => self.clear(),
+            EventsIntent::Tick => self.state.now_ms = self.system.now_ms(),
         }
     }
 

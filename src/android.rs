@@ -2055,6 +2055,25 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeImag
     })
 }
 
+/// `void nativeTick()`: the time slot 181 gave has come: the ages shown are counted again
+/// (EVT-04, REC-04, ADR 0046).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeTick(
+    env: RawEnv,
+    _views: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.dispatch(ShellIntent::Tick);
+        launcher.frame();
+    });
+}
+
 /// `void nativeDialogShown(boolean shown)`: the host shows one of its dialogs, or it went, so
 /// its card and scrim come in or leave (ANIM-27, ADR 0045).
 ///
@@ -3777,7 +3796,7 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRead
 }
 
 /// How many slots the frame has.
-const FRAME_SLOTS: usize = 181;
+const FRAME_SLOTS: usize = 182;
 /// The first of the slots ADR 0045 adds: its colours, the indicator's bars and what comes and
 /// goes over the home views.
 const PALETTE_SLOTS: usize = 157;
@@ -3917,6 +3936,7 @@ const CLOSE_SLOTS: usize = 104;
 /// | 177 | Which of slots 167–176 show or are coming, rather than leaving, as bits from 1 for the menu: what is leaving takes no touches (ANIM-03) |
 /// | 178–179 | The menu's and the dialog card's scale, in ten-thousandths (ANIM-25, ANIM-27) |
 /// | 180 | How far below its place a pill or a brief message starts and ends, in hundredths of a dp (ANIM-28, ANIM-29) |
+/// | 181 | In how many ms an age shown in Events or Recent says something else, when the host calls `nativeTick`; -1 while none shows (ADR 0046) |
 fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
     let [events, applications, recent] = frame.pages;
     let menu_items = frame.menu.map_or(0, |menu| {
@@ -4190,6 +4210,9 @@ fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
         i32::from(presences.menu_scale),
         i32::from(presences.dialog_scale),
         i32::from(presences.rise_centi_dp),
+        frame
+            .tick_in_ms
+            .map_or(-1, |ms| i32::try_from(ms).unwrap_or(i32::MAX)),
     ];
     slots[PALETTE_SLOTS..PALETTE_SLOTS + added.len()].copy_from_slice(&added);
     slots
