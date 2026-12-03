@@ -145,6 +145,15 @@ pub fn notification(key: &str, package: &str) -> Notification {
         ongoing: false,
         summary: false,
         auto_cancel: false,
+        actions: Vec::new(),
+    }
+}
+
+/// `notification` offering `actions`, by their titles (EVT-14).
+pub fn with_actions(notification: Notification, actions: &[&str]) -> Notification {
+    Notification {
+        actions: actions.iter().map(|&title| title.to_owned()).collect(),
+        ..notification
     }
 }
 
@@ -328,6 +337,12 @@ pub struct FakeNotifications {
     pub access_screen_opened: Mutex<u32>,
     /// The app of each notification-settings screen opened (EVT-08).
     pub app_settings_opened: Mutex<Vec<(ProfileId, String)>>,
+    /// Each action performed: the notification's key and the action's place (EVT-14).
+    pub acted: Mutex<Vec<(String, usize)>>,
+    /// Where each action in `acted` grew from (ANIM-08).
+    pub acted_from: Mutex<Vec<Option<Rect>>>,
+    /// What performing an action fails with, as when the app's intent was cancelled.
+    pub action_error: Mutex<Option<DataError>>,
     pub error: Mutex<Option<DataError>>,
 }
 
@@ -380,6 +395,20 @@ impl NotificationsAdapter for FakeNotifications {
     fn open_app_settings(&self, profile: ProfileId, package: &str) -> Result<(), DataError> {
         check(&self.error)?;
         record(&self.app_settings_opened, (profile, package.to_owned()));
+        Ok(())
+    }
+
+    /// Records the action and removes nothing, as the system does: the app decides.
+    fn perform_action(
+        &self,
+        key: &str,
+        action: usize,
+        from: Option<Rect>,
+    ) -> Result<(), DataError> {
+        self.check_access()?;
+        check(&self.action_error)?;
+        record(&self.acted, (key.to_owned(), action));
+        record(&self.acted_from, from);
         Ok(())
     }
 }

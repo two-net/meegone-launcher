@@ -35,6 +35,9 @@ pub struct AndroidNotifications {
     /// `String openNotificationSettings(String package, long profile)`: `null`, or a short
     /// message when no screen could be opened.
     open_notification_settings: MethodId,
+    /// `String performNotificationAction(String key, int action, int left, int top, int right,
+    /// int bottom)`: `null`, or a short message when the action couldn't run (EVT-14).
+    perform_notification_action: MethodId,
 }
 
 impl AndroidNotifications {
@@ -67,6 +70,11 @@ impl AndroidNotifications {
                 bridge,
                 c"openNotificationSettings",
                 c"(Ljava/lang/String;J)Ljava/lang/String;",
+            )?,
+            perform_notification_action: env.method_id(
+                bridge,
+                c"performNotificationAction",
+                c"(Ljava/lang/String;IIIII)Ljava/lang/String;",
             )?,
             bridge: env.global_ref(bridge)?,
         })
@@ -149,6 +157,34 @@ impl NotificationsAdapter for AndroidNotifications {
         match env.call_string(&self.bridge, self.open_notification_settings, &args)? {
             None => Ok(()),
             Some(code) => Err(DataError::Unsupported(Problem::from_host(&code))),
+        }
+    }
+
+    /// The bridge sends the action's intent as the notification's app gave it, the window
+    /// growing from the pill (EVT-14, ANIM-08).
+    fn perform_action(
+        &self,
+        key: &str,
+        action: usize,
+        from: Option<Rect>,
+    ) -> Result<(), DataError> {
+        let Ok(action) = i32::try_from(action) else {
+            return Ok(());
+        };
+        let env = self.vm.env()?;
+        let key = env.new_string(key)?;
+        let from = from.filter(|rect| !rect.is_empty()).unwrap_or_default();
+        let args = [
+            JValue::object(&key),
+            JValue::int(action),
+            JValue::int(from.left),
+            JValue::int(from.top),
+            JValue::int(from.right),
+            JValue::int(from.bottom),
+        ];
+        match env.call_string(&self.bridge, self.perform_notification_action, &args)? {
+            None => Ok(()),
+            Some(code) => Err(DataError::Failed(Problem::from_host(&code))),
         }
     }
 }

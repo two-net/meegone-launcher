@@ -991,9 +991,17 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeEven
 /// 7. the marker's colour, as opaque ARGB in decimal (EVT-09);
 /// 8. how many notifications its group holds, or 1 for a notification's row;
 /// 9. and 10. what it says: a group's newest notification's title and text, empty while the
-///    group is expanded, or the notification's own.
-fn events_row_fields(row: &EventsRow) -> [String; 10] {
+///    group is expanded, or the notification's own;
+/// 11. and 12. how long ago its newest notification, or the notification, was posted, as
+///     [`age_fields`] (EVT-04);
+/// 13. the app's name's colour on the card, as opaque ARGB in decimal (A11Y-03, ADR 0045);
+/// 14. the count's colour on the marker, the same way;
+/// 15. and 16. the titles of the actions it offers, first and second, each empty when there is
+///     none (EVT-14, ADR 0046).
+fn events_row_fields(row: &EventsRow) -> [String; 16] {
     let flags = u8::from(row.work) | u8::from(row.notification) << 1 | u8::from(row.expanded) << 2;
+    let (unit, count) = age_fields(row.age);
+    let action = |at: usize| row.actions.get(at).cloned().unwrap_or_default();
     [
         row.from
             .and_then(|at| i32::try_from(at).ok())
@@ -1008,7 +1016,24 @@ fn events_row_fields(row: &EventsRow) -> [String; 10] {
         row.count.to_string(),
         row.title.clone(),
         row.text.clone(),
+        unit.to_string(),
+        count.to_string(),
+        argb(row.label_colour).to_string(),
+        argb(row.count_ink).to_string(),
+        action(0),
+        action(1),
     ]
+}
+
+/// How long ago, as the host's `Ages` reads it: the unit, 0 just now, 1 minutes, 2 hours or 3
+/// days, and how many of it (REC-04, EVT-04).
+fn age_fields(age: Age) -> (u8, u64) {
+    match age {
+        Age::JustNow => (0, 0),
+        Age::Minutes(count) => (1, u64::from(count)),
+        Age::Hours(count) => (2, u64::from(count)),
+        Age::Days(count) => (3, u64::from(count)),
+    }
 }
 
 /// What row `index` of Events' rows at `revision` stands for, if they are still the rows the
@@ -1107,6 +1132,48 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeEven
             .view()
             .events()
             .row_tapped(revision as u32, index, from)
+    })
+}
+
+/// `String nativeEventsActionTapped(int revision, int index, int action, int left, int top, int
+/// right, int bottom)`: the pill of action `action` under row `index` of Events' rows at
+/// `revision` was tapped, and is at that rect on the screen (EVT-14). The action runs as its app
+/// gave it, any window it opens growing from the pill (ANIM-08). Returns `null`, or a short
+/// message to show when it couldn't run. Rows that changed since the host drew them do nothing.
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // The JNI calling convention.
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeEventsActionTapped(
+    env: RawEnv,
+    _views: JObject,
+    revision: i32,
+    index: i32,
+    action: i32,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+) -> JObject {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    let from = Rect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    with_events_message(env, |launcher| {
+        let (Ok(index), Ok(action)) = (usize::try_from(index), usize::try_from(action)) else {
+            return false;
+        };
+        // The revision travels as Java's `int`.
+        launcher
+            .view()
+            .events()
+            .action_tapped(revision as u32, index, action, from)
     })
 }
 
@@ -1277,12 +1344,7 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRece
 ///    host had that no card keeps has gone, and shrinks away where it was (ANIM-18).
 fn recent_card_fields(card: &ShownCard) -> [String; 9] {
     let flags = u8::from(card.work) | u8::from(!card.available) << 1;
-    let (unit, count) = match card.age {
-        Age::JustNow => (0, 0),
-        Age::Minutes(count) => (1, count),
-        Age::Hours(count) => (2, count),
-        Age::Days(count) => (3, count),
-    };
+    let (unit, count) = age_fields(card.age);
     [
         card.label.clone(),
         flags.to_string(),

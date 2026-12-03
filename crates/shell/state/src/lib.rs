@@ -3149,6 +3149,15 @@ mod tests {
         fn open_app_settings(&self, profile: ProfileId, package: &str) -> Result<(), DataError> {
             self.0.open_app_settings(profile, package)
         }
+
+        fn perform_action(
+            &self,
+            key: &str,
+            action: usize,
+            from: Option<Rect>,
+        ) -> Result<(), DataError> {
+            self.0.perform_action(key, action, from)
+        }
     }
 
     #[test]
@@ -5424,6 +5433,15 @@ mod tests {
 
         fn open_app_settings(&self, profile: ProfileId, package: &str) -> Result<(), DataError> {
             self.0.open_app_settings(profile, package)
+        }
+
+        fn perform_action(
+            &self,
+            key: &str,
+            action: usize,
+            from: Option<Rect>,
+        ) -> Result<(), DataError> {
+            self.0.perform_action(key, action, from)
         }
     }
 

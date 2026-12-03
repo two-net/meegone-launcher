@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use meegone_core_data::fakes::{
-    self, Fakes, WORK_PROFILE, app, app_id, in_category, notification, used, work_app,
+    self, Fakes, WORK_PROFILE, app, app_id, in_category, notification, used, with_actions, work_app,
 };
 use meegone_core_data::storage::format::seal;
 use meegone_core_data::{
@@ -1006,7 +1006,7 @@ fn evt04_given_notifications_from_several_apps_then_events_groups_them_newest_fi
     );
     // EVT-09: the accent as the theme draws it, and a neutral marker without one.
     let theme = tokens(launcher.shell().theme().state().theme);
-    assert_eq!(rows[0].accent, theme.app_accent(Rgb::hex(0x34A853)));
+    assert_eq!(rows[0].accent, theme.app_marker(Rgb::hex(0x34A853)));
     assert_eq!(rows[2].accent, theme.text_secondary);
     assert_eq!(rows[2].activity, None);
     assert_eq!(rows[1].activity.as_deref(), Some("mail.Main"));
@@ -1380,6 +1380,15 @@ impl NotificationsAdapter for BrokenListener {
     fn open_app_settings(&self, _profile: ProfileId, _package: &str) -> Result<(), DataError> {
         Ok(())
     }
+
+    fn perform_action(
+        &self,
+        _key: &str,
+        _action: usize,
+        _from: Option<Rect>,
+    ) -> Result<(), DataError> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -1409,9 +1418,11 @@ fn evt13_given_notifications_showing_then_their_content_is_never_stored_or_print
     let fakes = Fakes::after_setup();
     *fakes.apps.apps.lock().unwrap() = vec![app("chat", "Chat")];
     *fakes.notifications.access.lock().unwrap() = Access::Granted;
+    // An action's title can say as much as the text (EVT-14).
     *fakes.notifications.active.lock().unwrap() = vec![Notification {
         title: "Robin".into(),
         text: "The code is 482913".into(),
+        actions: vec!["Copy 482913".into()],
         ..notification("c1", "chat")
     }];
     let (mut launcher, _) = on_a_phone(&fakes);
@@ -1421,6 +1432,7 @@ fn evt13_given_notifications_showing_then_their_content_is_never_stored_or_print
         launcher.view().events().rows()[0].text,
         "The code is 482913"
     );
+    assert_eq!(launcher.view().events().rows()[0].actions, ["Copy 482913"]);
     // The layout and settings are saved, as they would be on any day.
     launcher.dispatch(ShellIntent::OpenSettings);
     launcher.view().settings().wrap_around_toggled(false);
@@ -1439,6 +1451,162 @@ fn evt13_given_notifications_showing_then_their_content_is_never_stored_or_print
         assert!(!printed.contains(private), "{private:?} in {printed}");
         assert!(!stored.contains(private), "{private:?} in {stored}");
     }
+}
+
+/// Events with one message from Chat offering Mark as read and Archive, and three from Mail,
+/// on a phone; the rows read.
+fn actions_on_events(fakes: &Fakes) -> (Launcher, u32) {
+    *fakes.apps.apps.lock().unwrap() = vec![app("chat", "Chat"), app("mail", "Mail")];
+    *fakes.notifications.access.lock().unwrap() = Access::Granted;
+    *fakes.notifications.active.lock().unwrap() = vec![
+        with_actions(notification("c1", "chat"), &["Mark as read", "Archive"]),
+        with_actions(notification("m1", "mail"), &["Archive"]),
+        with_actions(notification("m2", "mail"), &["Archive"]),
+        with_actions(notification("m3", "mail"), &[]),
+    ];
+    let (mut launcher, _) = on_a_phone(fakes);
+    launcher.dispatch(ShellIntent::Swipe(Direction::Previous));
+    let revision = launcher.frame().events_list.expect("Events works").revision;
+    launcher.view().events().rows();
+    (launcher, revision)
+}
+
+const PILL: Rect = Rect {
+    left: 120,
+    top: 640,
+    right: 300,
+    bottom: 688,
+};
+
+#[test]
+fn evt14_a_notifications_action_runs_from_its_pill_and_the_notification_stays() {
+    // EVT-14, ANIM-08, ADR 0046: the app decides whether its notification goes.
+    let fakes = Fakes::after_setup();
+    let (mut launcher, revision) = actions_on_events(&fakes);
+    let rows = launcher.view().events().rows().to_vec();
+    let chat = rows.iter().position(|row| row.label == "Chat").unwrap();
+    assert_eq!(rows[chat].actions, ["Mark as read", "Archive"]);
+
+    assert!(
+        launcher
+            .view()
+            .events()
+            .action_tapped(revision, chat, 1, PILL)
+    );
+    launcher.frame();
+
+    assert_eq!(
+        *fakes.notifications.acted.lock().unwrap(),
+        [("c1".to_owned(), 1)]
+    );
+    assert_eq!(
+        *fakes.notifications.acted_from.lock().unwrap(),
+        [Some(PILL)]
+    );
+    assert!(fakes.notifications.dismissed.lock().unwrap().is_empty());
+    assert!(fakes.notifications.opened.lock().unwrap().is_empty());
+}
+
+#[test]
+fn evt14_a_group_of_several_offers_its_notifications_actions_once_expanded() {
+    // EVT-14, EVT-06: the group's row stands for all of them, so only each one's own row acts.
+    let fakes = Fakes::after_setup();
+    let (mut launcher, revision) = actions_on_events(&fakes);
+    let rows = launcher.view().events().rows().to_vec();
+    let mail = rows.iter().position(|row| row.label == "Mail").unwrap();
+    assert!(rows[mail].actions.is_empty());
+    assert!(
+        !launcher
+            .view()
+            .events()
+            .action_tapped(revision, mail, 0, PILL)
+    );
+
+    assert!(
+        launcher
+            .view()
+            .events()
+            .row_tapped(revision, mail, Rect::default())
+    );
+    let revision = launcher.frame().events_list.expect("Events works").revision;
+    let rows = launcher.view().events().rows().to_vec();
+    let offered: Vec<usize> = rows[mail + 1..mail + 4]
+        .iter()
+        .map(|row| row.actions.len())
+        .collect();
+    assert_eq!(offered, [1, 1, 0]);
+    let first = &fakes.notifications.active.lock().unwrap().clone();
+    assert!(
+        launcher
+            .view()
+            .events()
+            .action_tapped(revision, mail + 1, 0, PILL)
+    );
+    launcher.frame();
+
+    let acted = fakes.notifications.acted.lock().unwrap().clone();
+    assert_eq!(acted.len(), 1);
+    assert!(
+        first
+            .iter()
+            .any(|n| n.key == acted[0].0 && n.package == "mail")
+    );
+}
+
+#[test]
+fn evt14_an_action_the_app_withdrew_says_so() {
+    // EVT-14, L10N-01: a message for the status line, never the notification's content.
+    let fakes = Fakes::after_setup();
+    let (mut launcher, revision) = actions_on_events(&fakes);
+    *fakes.notifications.action_error.lock().unwrap() =
+        Some(DataError::Failed(Problem::NotificationActionUnavailable));
+    let chat = launcher
+        .view()
+        .events()
+        .rows()
+        .iter()
+        .position(|row| row.label == "Chat")
+        .unwrap();
+
+    assert!(
+        launcher
+            .view()
+            .events()
+            .action_tapped(revision, chat, 0, PILL)
+    );
+    launcher.frame();
+
+    assert_eq!(
+        launcher.shell().events().state().problem,
+        Some(Problem::NotificationActionUnavailable)
+    );
+}
+
+#[test]
+fn evt04_each_row_says_how_long_ago_and_moves_on_with_the_clock() {
+    // EVT-04, ADR 0046: the age moves on at the minute it changes, without reading the
+    // notifications again.
+    let fakes = Fakes::after_setup();
+    *fakes.system.now_ms.lock().unwrap() = 10 * HOUR_MS;
+    *fakes.apps.apps.lock().unwrap() = vec![app("chat", "Chat")];
+    *fakes.notifications.access.lock().unwrap() = Access::Granted;
+    *fakes.notifications.active.lock().unwrap() = vec![Notification {
+        posted_at_ms: 10 * HOUR_MS - 90_000,
+        ..notification("c1", "chat")
+    }];
+    let (mut launcher, _) = on_a_phone(&fakes);
+    launcher.dispatch(ShellIntent::Swipe(Direction::Previous));
+    launcher.frame();
+    assert_eq!(launcher.view().events().rows()[0].age, Age::Minutes(1));
+    let due = launcher.frame().tick_in_ms.expect("a shown age ticks");
+    assert_eq!(due, 30_000);
+
+    fakes.notifications.active.lock().unwrap().clear();
+    *fakes.system.now_ms.lock().unwrap() += due;
+    launcher.dispatch(ShellIntent::Tick);
+    launcher.frame();
+
+    assert_eq!(launcher.view().events().rows()[0].age, Age::Minutes(2));
 }
 
 /// Sunday 15 November 2026, 00:00 UTC: the day of the SRS's layout mock.

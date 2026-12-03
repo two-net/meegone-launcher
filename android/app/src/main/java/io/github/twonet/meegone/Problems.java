@@ -24,6 +24,7 @@ final class Problems {
     static final String UNINSTALL_UNAVAILABLE = "uninstall_unavailable";
     static final String APP_INFO_UNAVAILABLE = "app_info_unavailable";
     static final String NOTIFICATION_UNAVAILABLE = "notification_unavailable";
+    static final String NOTIFICATION_ACTION_UNAVAILABLE = "notification_action_unavailable";
     static final String NOTIFICATIONS_DISMISS_UNAVAILABLE = "notifications_dismiss_unavailable";
     static final String NOTIFICATION_SETTINGS_UNAVAILABLE = "notification_settings_unavailable";
     static final String ALARM_UNAVAILABLE = "alarm_unavailable";
@@ -93,6 +94,8 @@ final class Problems {
                 return R.string.problem_app_info_unavailable;
             case NOTIFICATION_UNAVAILABLE:
                 return R.string.problem_notification_unavailable;
+            case NOTIFICATION_ACTION_UNAVAILABLE:
+                return R.string.problem_notification_action_unavailable;
             case NOTIFICATIONS_DISMISS_UNAVAILABLE:
                 return R.string.problem_notifications_dismiss_unavailable;
             case NOTIFICATION_SETTINGS_UNAVAILABLE:

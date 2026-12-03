@@ -705,6 +705,11 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             }
 
             @Override
+            public void actionTapped(int index, int action, Rect onScreen) {
+                eventsActionTapped(index, action, onScreen);
+            }
+
+            @Override
             public boolean menuRequested(int index) {
                 return eventsMenuRequested(index);
             }
@@ -2323,7 +2328,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private void applyEventsHeader() {
         boolean shown = frame[EVENTS_HEADER_SHOWN] != 0;
         eventsHeader.setVisibility(shown ? VISIBLE : GONE);
-        eventsHeader.colour(foreground, dim);
+        eventsHeader.colour(palette);
         long revision = frame[EVENTS_HEADER_REVISION] & 0xFFFF_FFFFL;
         if (shown && revision != eventsHeaderShown) {
             eventsHeaderShown = revision;
@@ -2783,6 +2788,19 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         // The revision is unsigned in Rust and travels as Java's int.
         String message = nativeEventsRowTapped((int) eventsListShown, index, onScreen.left,
                 onScreen.top, onScreen.right, onScreen.bottom);
+        apply();
+        toast(message);
+    }
+
+    /**
+     * Action {@code action} of Events row {@code index} was tapped, its pill at {@code
+     * onScreen} (EVT-14): it runs as its app gave it, and the notification stays until its app
+     * removes it.
+     */
+    private void eventsActionTapped(int index, int action, Rect onScreen) {
+        // The revision is unsigned in Rust and travels as Java's int.
+        String message = nativeEventsActionTapped((int) eventsListShown, index, action,
+                onScreen.left, onScreen.top, onScreen.right, onScreen.bottom);
         apply();
         toast(message);
     }
@@ -4436,6 +4454,10 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      */
     private native String nativeEventsRowTapped(int revision, int index, int left, int top,
             int right, int bottom);
+
+    /** One of an Events row's actions was tapped (EVT-14); null, or a message to show. */
+    private native String nativeEventsActionTapped(
+            int revision, int index, int action, int left, int top, int right, int bottom);
 
     /**
      * The finger has been held on row {@code index} of the Events rows at {@code revision} for

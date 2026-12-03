@@ -19,6 +19,9 @@
     <item name="action_move_earlier" type="id" />
     <item name="action_move_later" type="id" />
     <item name="action_move_last" type="id" />
+    <!-- A notification's own actions on its Events row, by place (EVT-14, A11Y-05). -->
+    <item name="action_notification_first" type="id" />
+    <item name="action_notification_second" type="id" />
     <!-- Folders' screen-reader actions in edit mode (A11Y-05). -->
     <item name="action_group" type="id" />
     <item name="action_move_out" type="id" />

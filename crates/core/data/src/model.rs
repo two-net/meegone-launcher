@@ -174,7 +174,14 @@ pub struct Notification {
     pub summary: bool,
     /// Meant to disappear when opened: MeeGone removes it after opening it (EVT-06).
     pub auto_cancel: bool,
+    /// The titles of the actions Events offers under it, such as Reply or Mark as read, in the
+    /// app's order: at most [`NOTIFICATION_ACTIONS`], and only those that need no typed reply
+    /// (EVT-14, ADR 0046). Memory only, like its title and text (EVT-13).
+    pub actions: Vec<String>,
 }
+
+/// The most actions Events offers under a notification (EVT-14).
+pub const NOTIFICATION_ACTIONS: usize = 2;
 
 impl fmt::Debug for Notification {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -190,6 +197,7 @@ impl fmt::Debug for Notification {
             .field("ongoing", &self.ongoing)
             .field("summary", &self.summary)
             .field("auto_cancel", &self.auto_cancel)
+            .field("actions", &self.actions.len())
             .finish()
     }
 }
@@ -380,6 +388,7 @@ mod tests {
             ongoing: false,
             summary: false,
             auto_cancel: true,
+            actions: vec!["Reply to Anna".into()],
         };
 
         let printed = format!("{notification:?}");

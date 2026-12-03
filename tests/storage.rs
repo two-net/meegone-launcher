@@ -172,6 +172,7 @@ fn notification_content_and_usage_history_are_never_stored() {
         ongoing: false,
         summary: false,
         auto_cancel: false,
+        actions: Vec::new(),
     }];
     *fakes.usage.access.lock().unwrap() = Access::Granted;
     *fakes.usage.uses.lock().unwrap() = vec![used("chat", USED_MS), used("maps", USED_MS + 1)];

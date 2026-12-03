@@ -73,6 +73,13 @@ pub trait NotificationsAdapter: Send + Sync {
     /// Opens the system's notification settings for one app, in its own profile (EVT-08,
     /// APPS-20).
     fn open_app_settings(&self, profile: ProfileId, package: &str) -> Result<(), DataError>;
+    /// Performs the notification's action at `action` in its
+    /// [`actions`](crate::Notification::actions), as its pill was tapped at `from` (EVT-14,
+    /// ANIM-08). It never removes the notification: the app decides. A notification or action
+    /// that is already gone does nothing and is no error. Fails with a short message for a
+    /// status line when the app's action couldn't run.
+    fn perform_action(&self, key: &str, action: usize, from: Option<Rect>)
+    -> Result<(), DataError>;
 }
 
 /// App-usage history, read through usage access (REC-02, REC-03).

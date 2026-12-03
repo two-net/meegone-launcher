@@ -94,10 +94,32 @@ pub const APP_ACCENT_CONTRAST: f64 = 3.0;
 impl Tokens {
     /// An app's accent as this theme draws it: the colour derived from its icon, made darker or
     /// lighter, keeping its hue, until it has at least 3:1 contrast against the background
-    /// (APPS-17, THEME-07). The Events group marker and the Recent card fill use it (EVT-09,
-    /// REC-04).
+    /// (APPS-17, THEME-07). The Recent card fill uses it (REC-04).
     pub fn app_accent(&self, accent: Rgb) -> Rgb {
         accent.with_contrast(self.background, APP_ACCENT_CONTRAST)
+    }
+
+    /// An app's accent as the marker of its Events card, which sits on the surface: at least
+    /// 3:1 against it (EVT-09, THEME-07, ADR 0045). The stripe and the count's disc use it.
+    pub fn app_marker(&self, accent: Rgb) -> Rgb {
+        accent.with_contrast(self.surface, APP_ACCENT_CONTRAST)
+    }
+
+    /// An app's accent as text on the surface, such as its name on its Events card: at least
+    /// 4.5:1 against it (A11Y-03, ADR 0045).
+    pub fn app_accent_text(&self, accent: Rgb) -> Rgb {
+        accent.with_contrast(self.surface, Need::Text.ratio())
+    }
+}
+
+/// Black or white, whichever has more contrast on `colour`: at least 4.58:1 on any colour, so
+/// text drawn in it on `colour` always reads (A11Y-03). The count on an Events card's marker
+/// uses it.
+pub fn ink_on(colour: Rgb) -> Rgb {
+    if Rgb::BLACK.contrast_ratio(colour) >= Rgb::WHITE.contrast_ratio(colour) {
+        Rgb::BLACK
+    } else {
+        Rgb::WHITE
     }
 }
 
@@ -506,5 +528,19 @@ mod tests {
 
         assert_eq!(LIGHT.app_accent(blue), blue);
         assert_eq!(DARK.app_accent(blue), blue);
+    }
+
+    #[test]
+    fn an_events_card_keeps_its_apps_marker_and_name_readable_on_the_surface() {
+        // EVT-09, A11Y-03, ADR 0045: from pale yellow to deep navy, in both themes.
+        for accent in [0xFFE082, 0x34A853, 0x1877F2, 0x0B1F3A, 0xFFFFFF, 0x000000].map(Rgb::hex) {
+            for theme in THEMES {
+                let t = tokens(theme);
+                assert!(t.app_marker(accent).contrast_ratio(t.surface) >= 3.0);
+                assert!(t.app_accent_text(accent).contrast_ratio(t.surface) >= 4.5);
+                let marker = t.app_marker(accent);
+                assert!(ink_on(marker).contrast_ratio(marker) >= 4.5);
+            }
+        }
     }
 }

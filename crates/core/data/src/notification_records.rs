@@ -7,12 +7,13 @@
 //!
 //! The records hold notification content, so nothing here logs or keeps them (EVT-13).
 
-use crate::model::{Notification, ProfileId};
+use crate::model::{NOTIFICATION_ACTIONS, Notification, ProfileId};
 
 /// `activeNotifications()`: key, package, the profile's serial number, the app's name as the
 /// system gives it, title, text, when it was posted in decimal milliseconds since the Unix
-/// epoch, and [`notification_flag`]s.
-pub(crate) const NOTIFICATION_FIELDS: usize = 8;
+/// epoch, [`notification_flag`]s, and the titles of its first and second actions Events can
+/// perform, each empty or `null` when there is none (EVT-14).
+pub(crate) const NOTIFICATION_FIELDS: usize = 8 + NOTIFICATION_ACTIONS;
 
 /// The flags of one notification.
 pub(crate) mod notification_flag {
@@ -35,7 +36,19 @@ pub(crate) fn notifications(fields: &[Option<String>]) -> Vec<Notification> {
 }
 
 fn notification(record: &[Option<String>]) -> Option<Notification> {
-    let [key, package, serial, app_label, title, text, posted, flags] = record else {
+    let [
+        key,
+        package,
+        serial,
+        app_label,
+        title,
+        text,
+        posted,
+        flags,
+        first,
+        second,
+    ] = record
+    else {
         return None;
     };
     let key = key.as_deref().filter(|text| !text.is_empty())?;
@@ -54,6 +67,13 @@ fn notification(record: &[Option<String>]) -> Option<Notification> {
         ongoing: flags & notification_flag::ONGOING != 0,
         summary: flags & notification_flag::SUMMARY != 0,
         auto_cancel: flags & notification_flag::AUTO_CANCEL != 0,
+        // Their places stay the bridge's, which performs them by place: a blank first one
+        // leaves no action at all rather than moving the second into its place.
+        actions: [first, second]
+            .into_iter()
+            .map(trimmed)
+            .take_while(|title| !title.is_empty())
+            .collect(),
     })
 }
 
@@ -83,6 +103,8 @@ mod tests {
             Some("See you at eight"),
             Some("1794873600000"),
             Some("1"),
+            None,
+            None,
         ];
         record[field] = value;
         record
@@ -100,6 +122,8 @@ mod tests {
             Some("See you at eight"),
             Some("1794873600000"),
             Some("9"),
+            Some(" Reply "),
+            Some("Mark as read"),
             Some("10|player|7|null|10002"),
             Some("com.example.player"),
             Some("10"),
@@ -108,6 +132,8 @@ mod tests {
             None,
             Some("5"),
             Some("6"),
+            Some(""),
+            Some("Pause"),
         ]);
 
         let notifications = notifications(&records);
@@ -127,6 +153,7 @@ mod tests {
                     ongoing: false,
                     summary: false,
                     auto_cancel: true,
+                    actions: vec!["Reply".into(), "Mark as read".into()],
                 },
                 Notification {
                     key: "10|player|7|null|10002".into(),
@@ -140,6 +167,7 @@ mod tests {
                     ongoing: true,
                     summary: true,
                     auto_cancel: false,
+                    actions: Vec::new(),
                 },
             ]
         );
@@ -171,5 +199,18 @@ mod tests {
 
         assert_eq!(notifications.len(), 1);
         assert_eq!(notifications[0].title, "Ben");
+    }
+
+    #[test]
+    fn a_blank_first_action_leaves_none_so_places_stay_the_bridges() {
+        // EVT-14: the bridge performs an action by its place.
+        let mut values = with(8, Some(" "));
+        values[9] = Some("Archive");
+        values.extend(with(8, Some("Archive")));
+
+        let notifications = notifications(&fields(&values));
+
+        assert!(notifications[0].actions.is_empty());
+        assert_eq!(notifications[1].actions, ["Archive"]);
     }
 }

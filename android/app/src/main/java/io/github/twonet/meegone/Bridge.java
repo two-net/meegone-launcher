@@ -76,6 +76,7 @@ import java.net.URL;
 import java.net.UnknownServiceException;
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -116,7 +117,9 @@ final class Bridge {
     // A shortcut (ADR 0013): id, short label, flags, rank.
     private static final int SHORTCUT_MANIFEST = 1;
     // A notification (ADR 0020), mirrored in crates/core/data/src/notification_records.rs: key,
-    // package, profile serial number, the app's name, title, text, post time and flags.
+    // package, profile serial number, the app's name, title, text, post time, flags, and the
+    // titles of the first NOTIFICATION_ACTIONS actions Events can perform (EVT-14).
+    private static final int NOTIFICATION_ACTIONS = 2;
     private static final int NOTIFICATION_CLEARABLE = 1;
     private static final int NOTIFICATION_ONGOING = 2;
     private static final int NOTIFICATION_SUMMARY = 4;
@@ -234,6 +237,13 @@ final class Bridge {
     private final AppAccents accents;
     /** The resumed activity, which can start the system's screens; null while none is. */
     private Activity activity;
+    /**
+     * The intents of the actions each notification offered when they were last read, by its
+     * key, in the places their titles went to Rust (EVT-14, ADR 0046). Replaced whole at each
+     * read, and emptied while the listener isn't connected, so an action is always the one whose
+     * title shows.
+     */
+    private volatile Map<String, PendingIntent[]> notificationActions = Collections.emptyMap();
     private long roleRequestedAt;
     private boolean watchingApps;
     private boolean watchingClock;
@@ -1117,15 +1127,18 @@ final class Bridge {
     String[] activeNotifications() {
         NotificationListener listener = NotificationListener.connected();
         if (listener == null) {
+            notificationActions = Collections.emptyMap();
             return new String[0];
         }
         try {
             StatusBarNotification[] active = listener.getActiveNotifications();
             if (active == null) {
+                notificationActions = Collections.emptyMap();
                 return new String[0];
             }
             UserManager users = context.getSystemService(UserManager.class);
             Map<String, String> labels = new HashMap<>();
+            Map<String, PendingIntent[]> actions = new HashMap<>();
             List<String> fields = new ArrayList<>();
             for (StatusBarNotification posted : active) {
                 String packageName = posted.getPackageName();
@@ -1150,7 +1163,21 @@ final class Bridge {
                 fields.add(text(extras, Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT));
                 fields.add(Long.toString(posted.getPostTime()));
                 fields.add(Integer.toString(notificationFlags(posted, notification, extras)));
+                List<Notification.Action> offered = offeredActions(notification);
+                PendingIntent[] intents = new PendingIntent[offered.size()];
+                for (int i = 0; i < NOTIFICATION_ACTIONS; i++) {
+                    if (i < offered.size()) {
+                        intents[i] = offered.get(i).actionIntent;
+                        fields.add(offered.get(i).title.toString().trim());
+                    } else {
+                        fields.add("");
+                    }
+                }
+                if (intents.length > 0) {
+                    actions.put(posted.getKey(), intents);
+                }
             }
+            notificationActions = actions;
             return fields.toArray(new String[0]);
         } catch (RuntimeException e) {
             Log.w(TAG, "Couldn't read the notifications: " + e.getClass().getSimpleName());
@@ -1182,6 +1209,63 @@ final class Bridge {
             // Unreadable: the Rust app names it by its package.
         }
         return "";
+    }
+
+    /**
+     * The actions Events offers under a notification, in the app's order, at most {@link
+     * #NOTIFICATION_ACTIONS} (EVT-14, ADR 0046): those with an intent and a title, and none that
+     * needs a typed reply or data, or that the system adds itself, as smart replies are.
+     */
+    private static List<Notification.Action> offeredActions(Notification notification) {
+        List<Notification.Action> offered = new ArrayList<>(NOTIFICATION_ACTIONS);
+        if (notification.actions == null) {
+            return offered;
+        }
+        for (Notification.Action action : notification.actions) {
+            if (offered.size() == NOTIFICATION_ACTIONS) {
+                break;
+            }
+            boolean typed = (action.getRemoteInputs() != null
+                            && action.getRemoteInputs().length > 0)
+                    || (action.getDataOnlyRemoteInputs() != null
+                            && action.getDataOnlyRemoteInputs().length > 0);
+            if (action.actionIntent == null || typed || action.isContextual()
+                    || action.title == null || action.title.toString().trim().isEmpty()) {
+                continue;
+            }
+            offered.add(action);
+        }
+        return offered;
+    }
+
+    /**
+     * Performs action {@code index} of a notification's offered actions as its app gave it
+     * (EVT-14, ADR 0046), as if MeeGone started it. An action that opens a screen grows from
+     * the pill, a rect on the screen (ANIM-08). It never removes the notification: the app
+     * decides. One that is no longer offered does nothing, as the list follows. Returns null, or
+     * a {@link Problems} code if the app withdrew it. Called from Rust.
+     */
+    String performNotificationAction(
+            String key, int index, int left, int top, int right, int bottom) {
+        PendingIntent[] offered = notificationActions.get(key);
+        if (offered == null || index < 0 || index >= offered.length) {
+            return null;
+        }
+        PendingIntent intent = offered[index];
+        Rect pill = right > left && bottom > top ? new Rect(left, top, right, bottom) : null;
+        // Only a screen grows from the pill: a broadcast or a service takes no window motion.
+        boolean opensScreen =
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && intent.isActivity();
+        Activity current = activity;
+        try {
+            intent.send(current != null ? current : context, 0, null, null, null, null,
+                    startFromHome(opensScreen ? growOptions(pill) : null));
+            return null;
+        } catch (PendingIntent.CanceledException | RuntimeException e) {
+            Log.w(TAG, "Couldn't perform a notification's action: "
+                    + e.getClass().getSimpleName());
+            return Problems.NOTIFICATION_ACTION_UNAVAILABLE;
+        }
     }
 
     /** The first of {@code keys} that holds text, or an empty string. */

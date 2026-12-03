@@ -238,6 +238,10 @@
         <item quantity="one">%1$s, %2$d notification</item>
         <item quantity="other">%1$s, %2$d notifications</item>
     </plurals>
+    <!-- What screen readers read for an Events row, then how long ago its newest notification
+         was posted (EVT-04, A11Y-01), e.g. "Messages, 3 notifications: Anna, See you at eight,
+         5 minutes ago". %1$s is what the row says, %2$s how long ago, in words. -->
+    <string name="events_row_age">%1$s, %2$s</string>
     <!-- Whether a group of several shows its notifications, as screen readers say it (EVT-06,
          A11Y-01). -->
     <string name="events_expanded">Expanded</string>
@@ -537,6 +541,9 @@
     <string name="problem_app_info_unavailable">App info can\'t open right now</string>
     <!-- Neither a notification nor its app could open (EVT-06). -->
     <string name="problem_notification_unavailable">This notification can\'t open right now</string>
+    <!-- A notification's action, such as Mark as read, couldn't run: the app withdrew it
+         (EVT-14). -->
+    <string name="problem_notification_action_unavailable">That action isn\'t available any more</string>
     <!-- The system refused to remove notifications (EVT-07, EVT-08). -->
     <string name="problem_notifications_dismiss_unavailable">Notifications can\'t be cleared right now</string>
     <!-- Neither an app's notification settings nor its App info could open (EVT-08). -->

@@ -39,6 +39,7 @@ fn notification(key: &str, package: &str, posted_at_ms: u64) -> Notification {
         ongoing: false,
         summary: false,
         auto_cancel: false,
+        actions: Vec::new(),
     }
 }
 
@@ -119,11 +120,15 @@ fn each_group_shows_its_app_its_count_and_its_newest_notification() {
             activity: Some("mail.Inbox".into()),
             label: "Mail".into(),
             work: false,
-            accent: LIGHT.app_accent(Rgb::hex(0xFFE082)),
+            accent: LIGHT.app_marker(Rgb::hex(0xFFE082)),
+            label_colour: LIGHT.app_accent_text(Rgb::hex(0xFFE082)),
             count: 2,
+            count_ink: ink_on(LIGHT.app_marker(Rgb::hex(0xFFE082))),
             title: "Anna".into(),
             text: "See you at eight".into(),
             age: Age::JustNow,
+            // A group of several stands for all of them, so it offers no action (EVT-14).
+            actions: Vec::new(),
         }]
     );
 }
@@ -179,15 +184,19 @@ fn the_marker_keeps_its_contrast_in_each_theme_and_is_neutral_without_an_accent(
         ],
     );
 
+    // ADR 0045: on the card's surface.
     let light = view.show_list(&state, &LIGHT);
     let light_marker = view.rows()[0].accent;
-    assert!(light_marker.contrast_ratio(LIGHT.background) >= 3.0);
+    assert!(light_marker.contrast_ratio(LIGHT.surface) >= 3.0);
+    assert!(view.rows()[0].label_colour.contrast_ratio(LIGHT.surface) >= 4.5);
     assert_eq!(view.rows()[1].accent, LIGHT.text_secondary);
+    assert_eq!(view.rows()[1].label_colour, LIGHT.text_secondary);
     assert_eq!(view.rows()[1].activity, None);
 
     let dark = view.show_list(&state, &DARK);
     assert_ne!(dark, light, "a new theme is drawn again");
-    assert!(view.rows()[0].accent.contrast_ratio(DARK.background) >= 3.0);
+    assert!(view.rows()[0].accent.contrast_ratio(DARK.surface) >= 3.0);
+    assert!(view.rows()[0].label_colour.contrast_ratio(DARK.surface) >= 4.5);
     assert_eq!(view.rows()[1].accent, DARK.text_secondary);
 }
 
@@ -392,7 +401,7 @@ fn an_expanded_groups_notifications_come_in_below_its_row() {
     );
     let row = &view.rows()[1];
     assert_eq!(row.label, "Mail");
-    assert_eq!(row.accent, LIGHT.app_accent(Rgb::hex(0xFFE082)));
+    assert_eq!(row.accent, LIGHT.app_marker(Rgb::hex(0xFFE082)));
     assert_eq!(row.text, "See you at eight");
 
     view.show_list(&collapsed, &LIGHT);
@@ -532,4 +541,61 @@ fn a_notifications_row_never_prints_what_it_says() {
     assert!(printed.contains("notification: true"));
     assert!(!printed.contains("Anna"));
     assert!(!printed.contains("See you at eight"));
+}
+
+#[test]
+fn a_row_that_stands_for_one_notification_offers_its_actions_and_a_tap_acts() {
+    // EVT-14, ADR 0046
+    let (mut view, sent) = view();
+    let with = |key, posted_at_ms, actions: &[&str]| Notification {
+        actions: actions.iter().map(|&title| title.to_owned()).collect(),
+        ..notification(key, "mail", posted_at_ms)
+    };
+    let groups: Arc<[NotificationGroup]> = vec![
+        group(
+            Some(mail()),
+            "mail",
+            vec![with("m2", 20, &["Archive", "Reply"]), with("m1", 10, &[])],
+        ),
+        group(None, "chat", vec![with("c1", 5, &["Mark as read"])]),
+    ]
+    .into();
+    let mut events = EventsState {
+        access: Access::Granted,
+        groups: Arc::clone(&groups),
+        ..EventsState::default()
+    };
+
+    view.show_list(&events, &LIGHT);
+    let offered: Vec<Vec<String>> = view.rows().iter().map(|r| r.actions.clone()).collect();
+    assert_eq!(offered, [vec![], vec!["Mark as read".to_owned()]]);
+
+    events.expanded = Some(groups[0].id());
+    let revision = view.show_list(&events, &LIGHT);
+    let offered: Vec<usize> = view.rows().iter().map(|r| r.actions.len()).collect();
+    assert_eq!(offered, [0, 2, 0, 1]);
+
+    let pill = Rect {
+        left: 40,
+        top: 500,
+        right: 160,
+        bottom: 548,
+    };
+    assert!(view.action_tapped(revision, 1, 1, pill));
+    assert!(!view.action_tapped(revision, 2, 0, pill), "m1 offers none");
+    assert!(!view.action_tapped(revision, 1, 2, pill));
+    assert!(!view.action_tapped(revision.wrapping_add(1), 1, 0, pill));
+    let sent = sent.borrow();
+    assert_eq!(sent.len(), 1);
+    let EventsIntent::Act { row, action, from } = &sent[0] else {
+        panic!("an action");
+    };
+    assert_eq!(
+        *row,
+        RowTarget {
+            group: groups[0].id(),
+            notification: Some("m2".into()),
+        }
+    );
+    assert_eq!((*action, *from), (1, Some(pill)));
 }
