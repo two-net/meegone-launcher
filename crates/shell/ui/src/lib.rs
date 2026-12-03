@@ -18,8 +18,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub use meegone_apps_ui::{
-    AppMenuFrame, AppMenuItem, AppsFrame, Bounds, Cell, CellKey, FolderId, GridLayout, Surface,
-    SurfaceCellsFrame,
+    AppCategory, AppMenuFrame, AppMenuItem, AppsFrame, AppsNotice, Bounds, Cell, CellKey, FolderId,
+    GridLayout, Surface, SurfaceCellsFrame,
 };
 use meegone_apps_ui::{AppsView, HiddenAppsSection};
 use meegone_core_ui::motion::{DIALOG_ENTER_SCALE, MENU_ENTER_SCALE, MENU_LEAVE_SCALE, RISE_DP};

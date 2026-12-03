@@ -7,14 +7,14 @@
 //! never fatal.
 
 use crate::accent;
-use crate::model::{App, AppId, Profile, ProfileId, Rgb, Shortcut};
+use crate::model::{App, AppCategory, AppId, Profile, ProfileId, Rgb, Shortcut};
 
 /// `launchableApps()`: package, activity, label, profile serial number, [`app_flag`]s, the
 /// accent `AppAccents.java` derived from the icon as a decimal `0xRRGGBB`, empty until it has
 /// (ADR 0011), the label's collation key in lowercase hex (L10N-04), the first install time
-/// in decimal milliseconds since the Unix epoch (ADR 0012), and the label folded for search
-/// (SRCH-02, ADR 0016).
-pub(crate) const APP_FIELDS: usize = 9;
+/// in decimal milliseconds since the Unix epoch (ADR 0012), the label folded for search
+/// (SRCH-02, ADR 0016), and its `ApplicationInfo.category` in decimal, -1 for none (FOLD-07).
+pub(crate) const APP_FIELDS: usize = 10;
 /// `profiles()`: serial number, [`profile_flag`]s.
 pub(crate) const PROFILE_FIELDS: usize = 2;
 /// `shortcuts(…)`: id, short label, [`shortcut_flag`]s, and its rank among the shortcuts of
@@ -107,6 +107,7 @@ fn app(record: &[Option<String>]) -> Option<App> {
         sort_key,
         installed,
         search_key,
+        category,
     ] = record
     else {
         return None;
@@ -134,6 +135,8 @@ fn app(record: &[Option<String>]) -> Option<App> {
         work: flags & app_flag::WORK != 0,
         can_uninstall: flags & app_flag::CAN_UNINSTALL != 0,
         installed_at_ms: number(installed)?,
+        // A category that doesn't parse never drops the app: it has none.
+        category: number(category).map_or(AppCategory::Undefined, AppCategory::from_android),
     })
 }
 
@@ -201,6 +204,7 @@ mod tests {
             Some("2b"),
             Some("0"),
             Some("mail"),
+            Some("-1"),
         ];
         record[field] = value;
         record
@@ -219,6 +223,7 @@ mod tests {
             Some("2b3d00"),
             Some("1763251200000"),
             Some("mail"),
+            Some("7"),
             Some("com.example.docs"),
             Some("com.example.docs.Main"),
             Some("Café Docs"),
@@ -228,6 +233,7 @@ mod tests {
             Some(""),
             Some("0"),
             Some("cafe docs"),
+            Some("-1"),
         ]);
 
         let apps = apps(&records);
@@ -250,6 +256,8 @@ mod tests {
                     work: false,
                     can_uninstall: true,
                     installed_at_ms: 1_763_251_200_000,
+                    // FOLD-07: CATEGORY_PRODUCTIVITY.
+                    category: AppCategory::Productivity,
                 },
                 App {
                     id: AppId {
@@ -267,6 +275,7 @@ mod tests {
                     work: true,
                     can_uninstall: false,
                     installed_at_ms: 0,
+                    category: AppCategory::Undefined,
                 },
             ]
         );
@@ -327,6 +336,26 @@ mod tests {
         }
         let white = fields(&with(5, Some("16777215")));
         assert_eq!(apps(&white)[0].accent, Rgb::WHITE);
+    }
+
+    #[test]
+    fn a_category_is_read_and_one_that_doesnt_parse_keeps_the_app() {
+        // FOLD-07
+        for (value, category) in [
+            (Some("0"), AppCategory::Game),
+            (Some("8"), AppCategory::Accessibility),
+            (Some("-1"), AppCategory::Undefined),
+            (Some("9"), AppCategory::Undefined),
+            (Some("x"), AppCategory::Undefined),
+            (None, AppCategory::Undefined),
+        ] {
+            let apps = apps(&fields(&with(9, value)));
+            assert_eq!(apps.len(), 1, "{value:?}");
+            assert_eq!(apps[0].category, category, "{value:?}");
+        }
+        for number in -1..=8 {
+            assert_eq!(AppCategory::from_android(number).android(), number);
+        }
     }
 
     #[test]

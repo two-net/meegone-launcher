@@ -75,6 +75,21 @@
 
     <!-- Edit mode in Applications (APPS-12). The button that ends it. -->
     <string name="edit_done">Done</string>
+    <!-- Edit mode's button beside Done that puts the apps in alphabetical order (APPS-14). -->
+    <string name="sort_a_to_z">Sort A–Z</string>
+    <!-- The dialog that asks before sorting (APPS-14): its title, what it does, and the
+         button that sorts. -->
+    <string name="sort_a_to_z_title">Sort apps A–Z?</string>
+    <string name="sort_a_to_z_message">Folders come first, then apps in alphabetical order. Apps in folders are sorted too. You can undo this for a few seconds.</string>
+    <string name="sort_a_to_z_confirm">Sort</string>
+    <!-- The brief message after sorting (APPS-14), whose button puts the order back. -->
+    <string name="apps_sorted">Apps sorted A–Z</string>
+    <string name="action_undo">Undo</string>
+    <!-- The brief message when sorting finds the apps in order already (APPS-14). -->
+    <string name="apps_already_sorted">Apps are already in A–Z order</string>
+    <!-- The brief message after "Move out of folder" in an app's menu put the app at the end of
+         the grid (FOLD-05). %1$s is the app's name. -->
+    <string name="app_moved_to_end">%1$s moved to the end</string>
     <!-- Read by screen readers when edit mode starts (A11Y-08). -->
     <string name="edit_mode">Edit mode</string>
     <!-- The name of an app's ✕ in edit mode, which asks the system to uninstall it (APPS-13,
@@ -102,9 +117,20 @@
     <!-- The open folder's title for screen readers, e.g. "Folder: Games" (A11Y-08). %1$s is its
          name. -->
     <string name="folder_pane">Folder: %1$s</string>
-    <!-- An item of a folder's long-press menu, and the dialog it opens (FOLD-03). -->
+    <!-- An item of a folder's long-press menu, which opens it with its name ready to type
+         (FOLD-03). -->
     <string name="menu_rename_folder">Rename folder</string>
-    <string name="folder_name">Folder name</string>
+    <!-- A folder's name until the user gives it one, when its apps share a category in the
+         system's list (FOLD-07), as app stores name them. -->
+    <string name="folder_category_game">Games</string>
+    <string name="folder_category_audio">Music &amp; audio</string>
+    <string name="folder_category_video">Video</string>
+    <string name="folder_category_image">Photos</string>
+    <string name="folder_category_social">Social</string>
+    <string name="folder_category_news">News</string>
+    <string name="folder_category_maps">Maps</string>
+    <string name="folder_category_productivity">Productivity</string>
+    <string name="folder_category_accessibility">Accessibility</string>
     <!-- Screen-reader actions in edit mode that make a folder of an app and the next one, or put
          it into the next folder, instead of dragging (A11Y-05). %1$s is the next cell's name. -->
     <string name="action_make_folder">Make folder with %1$s</string>
@@ -118,6 +144,8 @@
     <!-- App search in Applications (SRCH-01 to SRCH-05). The field's hint, and the
          screen-reader action and pane title that open it without pulling it down (A11Y-05). -->
     <string name="search_hint">Search apps</string>
+    <!-- The button at the end of the search field that closes search (SRCH-04). -->
+    <string name="search_cancel">Cancel</string>
     <string name="search_action">Search apps</string>
     <!-- Shown, and read by screen readers, when no app's name matches what was typed
          (SRCH-05). -->

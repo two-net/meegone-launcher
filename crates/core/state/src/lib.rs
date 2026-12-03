@@ -31,6 +31,6 @@ pub use store::{Health, StateHolder, Store};
 pub use theme::{Theme, ThemeHolder, ThemeIntent, ThemeState, resolve_theme};
 
 pub use meegone_core_data::{
-    Access, App, AppId, HomeTarget, Notification, Problem, ProfileId, RecentDensity, RecentWindow,
-    Rect, Rgb, Shortcut, ThemeChoice,
+    Access, App, AppCategory, AppId, HomeTarget, Notification, Problem, ProfileId, RecentDensity,
+    RecentWindow, Rect, Rgb, Shortcut, ThemeChoice,
 };

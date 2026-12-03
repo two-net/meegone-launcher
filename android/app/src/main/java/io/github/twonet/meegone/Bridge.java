@@ -542,10 +542,10 @@ final class Bridge {
     /**
      * Every launchable app in every profile, except MeeGone itself, which is already on screen
      * (APPS-01, ADR 0010). One record per app: package, activity, label, profile serial number,
-     * flags, accent, collation key, first install time and search key. An app is unavailable
-     * while its profile is paused or it is suspended (APPS-09). Its accent is empty until it has
-     * been derived from its icon, in the background; the catalogue then changes (APPS-17,
-     * ADR 0011).
+     * flags, accent, collation key, first install time, search key and category (FOLD-07). An
+     * app is unavailable while its profile is paused or it is suspended (APPS-09). Its accent is
+     * empty until it has been derived from its icon, in the background; the catalogue then
+     * changes (APPS-17, ADR 0011).
      * The collation key orders labels as the device's language does, ignoring case and accents
      * (L10N-04, ADR 0012). The search key is the label folded for search (SRCH-02, ADR 0016).
      * Returns null if the system couldn't answer, so the saved layout keeps its apps. Called
@@ -595,6 +595,7 @@ final class Bridge {
                     fields.add(hex(collator.getCollationKey(name).toByteArray()));
                     fields.add(Long.toString(Math.max(0, info.getFirstInstallTime())));
                     fields.add(fold(name, latin));
+                    fields.add(Integer.toString(category(app)));
                 }
             }
             accents.deriveWaiting();
@@ -624,6 +625,21 @@ final class Bridge {
             Log.w(TAG, "Couldn't list the profiles: " + e.getClass().getSimpleName());
             return null;
         }
+    }
+
+    /**
+     * What {@code app} is for (FOLD-07): the category its manifest declares, or a game for an
+     * app that only sets the older game flag. Sent as Android's number, which the Rust app reads;
+     * -1 is none.
+     */
+    @SuppressWarnings("deprecation") // FLAG_IS_GAME: the only sign older games give.
+    private static int category(ApplicationInfo app) {
+        if (app.category != ApplicationInfo.CATEGORY_UNDEFINED) {
+            return app.category;
+        }
+        return (app.flags & ApplicationInfo.FLAG_IS_GAME) != 0
+                ? ApplicationInfo.CATEGORY_GAME
+                : ApplicationInfo.CATEGORY_UNDEFINED;
     }
 
     private static int profileFlags(LauncherApps launcher, UserManager users, UserHandle user) {

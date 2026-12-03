@@ -22,6 +22,7 @@ fn app(package: &str, label: &str) -> App {
         work: false,
         can_uninstall: true,
         installed_at_ms: 0,
+        category: Default::default(),
     }
 }
 

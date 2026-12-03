@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use meegone_apps_data::{Layout, LayoutStore, SavedLayout};
 use meegone_core_data::{AppsAdapter, DataError, Profile, SettingsStore, SystemConfigAdapter};
-use meegone_core_state::{App, AppId, Problem, Rect, Shortcut, StateHolder};
+use meegone_core_state::{App, AppCategory, AppId, Problem, Rect, Shortcut, StateHolder};
 
 pub use meegone_apps_data::FolderId;
 use reconcile::{
@@ -31,8 +31,9 @@ pub const MAX_CELL_DP: f64 = 128.0;
 pub const MIN_CELL_DP: f64 = 96.0;
 /// An open folder shows its apps in this many columns (FOLD-04).
 pub const FOLDER_COLUMNS: usize = 4;
-/// A folder's name is at most this many characters (FOLD-03).
-pub const MAX_FOLDER_NAME: usize = 64;
+/// A folder's name is at most this many characters, typed in its open panel's title (FOLD-03,
+/// ADR 0047).
+pub const MAX_FOLDER_NAME: usize = 24;
 /// How long a restored layout waits for its backed-up apps, in ms: an app installed in that time
 /// takes its old place (APPS-21, ADR 0018). The system's restore usually installs them within
 /// hours; a week also covers apps that wait for Wi-Fi, and those the user installs again by hand.
@@ -112,7 +113,7 @@ pub enum AppMenuItem {
     EditApplications,
     /// Starts one of the app's shortcuts. Offered only while MeeGone is the default home app.
     Shortcut(Shortcut),
-    /// Asks the user for a folder's new name (FOLD-03). A folder's menu only.
+    /// Opens the folder with its name ready to type (FOLD-03). A folder's menu only.
     RenameFolder,
     /// In edit mode, moves the cell to the first place of the grid, or of its open folder, and
     /// saves it, as dragging it there does (APPS-12, FOLD-05, A11Y-05). Offered only where it
@@ -133,10 +134,15 @@ pub enum AppMenuItem {
     },
     /// In edit mode, puts the app into `folder`, the next cell in the grid, as dropping it onto
     /// that folder does (FOLD-05, A11Y-05). `name` is the folder's, `""` until the user names
-    /// it.
-    MoveInto { folder: FolderId, name: String },
-    /// In edit mode, takes an app in the open folder out of it, just after it in the grid, as
-    /// dragging it out does (FOLD-05, A11Y-05).
+    /// it; it then shows as its apps' shared `category`, if they have one (FOLD-07).
+    MoveInto {
+        folder: FolderId,
+        name: String,
+        category: AppCategory,
+    },
+    /// Takes an app in the open folder out of it (FOLD-05): in edit mode just after it in the
+    /// grid, as dragging it out does (A11Y-05); otherwise to the grid's end, closing the folder,
+    /// with a brief message that says so (ADR 0047).
     MoveOutOfFolder,
 }
 
@@ -146,10 +152,10 @@ pub enum AppMenuItem {
 pub struct AppMenu {
     /// The app or folder it is for. The host opens it at that cell.
     pub item: CellKey,
-    /// What it offers, in order. An app's: App info, Uninstall, Hide, Edit applications, then
-    /// the shortcuts. A folder's: Rename folder, then Edit applications. In edit mode, the
-    /// moves take Edit applications' place, so a cell can be arranged without a drag
-    /// (A11Y-05, ADR 0039).
+    /// What it offers, in order. An app's: its shortcuts, App info, Move out of folder for an
+    /// app in the open folder, Hide, Uninstall, then Edit applications. A folder's: Rename
+    /// folder, then Edit applications. In edit mode, the moves take Edit applications' place,
+    /// so a cell can be arranged without a drag (A11Y-05, ADR 0039, ADR 0047).
     pub items: Vec<AppMenuItem>,
 }
 
@@ -187,6 +193,26 @@ impl GridItem {
             GridItem::Folder { name, .. } => name,
         }
     }
+
+    /// A folder's apps' shared category, which names it until the user does (FOLD-07), or
+    /// [`AppCategory::Undefined`]; an app's own.
+    pub fn category(&self) -> AppCategory {
+        match self {
+            GridItem::App { app, .. } => app.category,
+            GridItem::Folder { apps, .. } => folders::shared_category(apps),
+        }
+    }
+}
+
+/// A brief message the grid has for the user, which the host words (ADR 0047).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppsNotice {
+    /// Sort A–Z put the grid in order. Undo puts it back while the message shows (APPS-14).
+    Sorted,
+    /// Sort A–Z found the grid in order already: nothing changed, and nothing can be undone.
+    AlreadySorted,
+    /// "Move out of folder" put the app `label` at the grid's end (FOLD-05).
+    MovedToEnd { label: String },
 }
 
 /// A rectangle on screen, in px from the home views' top left.
@@ -377,8 +403,15 @@ pub struct AppsState {
     pub folder_bounds: Option<Bounds>,
     /// How far the open folder's grid is scrolled, in pixels.
     pub folder_scroll_px: f64,
-    /// The folder whose new name the host is asking the user for (FOLD-03).
+    /// The open folder whose name the user is typing in its panel's title (FOLD-03). It closes
+    /// with the folder; the host then keeps what was typed.
     pub renaming: Option<FolderId>,
+    /// The last brief message for the user, and how many there have been since MeeGone started,
+    /// so the host shows each once (APPS-14, ADR 0047).
+    pub notice: Option<AppsNotice>,
+    pub notices: u32,
+    /// Undo is offered for the last Sort A–Z: no other change was saved since (APPS-14).
+    pub sort_undo_offered: bool,
     /// How many folders have been made since MeeGone started, so the shell can tick for each
     /// (ANIM-24).
     pub folders_made: u32,
@@ -419,6 +452,9 @@ impl Default for AppsState {
             folder_bounds: None,
             folder_scroll_px: 0.0,
             renaming: None,
+            notice: None,
+            notices: 0,
+            sort_undo_offered: false,
             folders_made: 0,
             search: None,
             results: Arc::new([]),
@@ -541,6 +577,9 @@ pub enum AppsIntent {
     EnterEditMode,
     /// Done: leaves edit mode (APPS-12). A drag's draft not dropped yet is undone.
     ExitEditMode,
+    /// A tap landed on the grid where nothing takes taps: edit mode ends, as Done does
+    /// (APPS-12, ADR 0047). Not while a folder, search or a menu is open.
+    EmptyTapped,
     /// In edit mode, shows `item`'s cell at place `to` in the grid, or the last place, while the
     /// others move aside, as a dragged icon goes (APPS-12). Nothing is saved until
     /// [`AppsIntent::Drop`].
@@ -579,14 +618,20 @@ pub enum AppsIntent {
     OpenFolder(FolderId),
     /// Closes the open folder, as a tap outside it does (FOLD-04).
     CloseFolder,
-    /// Asks the user for `folder`'s new name, as tapping its name in the open panel does
-    /// (FOLD-03).
+    /// The user started typing the open `folder`'s name in its panel's title (FOLD-03).
     StartRename(FolderId),
-    /// The user named `folder` `name`. It is trimmed and cut to [`MAX_FOLDER_NAME`]
-    /// characters; an empty name shows as "Folder" (FOLD-03).
+    /// The user named `folder` `name`: they were done typing, or the folder closed. It is
+    /// trimmed and cut to [`MAX_FOLDER_NAME`] characters; an empty name shows as its apps'
+    /// shared category, or "Folder" (FOLD-03, FOLD-07).
     RenameFolder { folder: FolderId, name: String },
-    /// The user didn't rename the folder after all.
-    CancelRename,
+    /// Edit mode's Sort A–Z, which the user confirmed: folders first, in their order, then the
+    /// apps in the locale's alphabetical order, and each folder's apps so too. Saved at once,
+    /// and undoable until another change is saved or the message offering Undo goes (APPS-14).
+    SortAToZ,
+    /// Undo on the message after Sort A–Z: the order before it is back, and saved.
+    UndoSort,
+    /// The message offering Undo went: the sort stays.
+    ForgetSortUndo,
     /// The host scrolled the grid to this many pixels from its top, or MeeGone restores where
     /// it was (REL-05).
     Scrolled(f64),
@@ -649,6 +694,8 @@ pub struct AppsHolder {
     /// Reset launcher asked for a first start's layout, which the next refresh that can list
     /// the apps builds and saves, whatever the store holds (SET-06).
     resetting: bool,
+    /// The layout before the last Sort A–Z, while Undo is offered (APPS-14).
+    sort_undo: Option<Layout>,
     state: AppsState,
 }
 
@@ -672,6 +719,7 @@ impl AppsHolder {
             draft: None,
             query_key: String::new(),
             resetting: false,
+            sort_undo: None,
             state: AppsState::default(),
         }
     }
@@ -860,7 +908,9 @@ impl AppsHolder {
         Ok((self.apps.launchable_apps()?, self.apps.profiles()?))
     }
 
+    /// Saves `layout`. Any change saved withdraws Undo for the last sort (APPS-14).
     fn save(&mut self, layout: &Layout) {
+        self.forget_sort_undo();
         let saved = self.store.save(layout);
         self.unsaved = saved.is_err();
         if let Err(error) = saved {
@@ -1086,6 +1136,8 @@ impl AppsHolder {
     }
 
     fn close_folder(&mut self) -> bool {
+        // The host keeps what was typed, as the folder closes (FOLD-03).
+        self.state.renaming = None;
         let was_open = self.state.open_folder.take().is_some();
         if was_open {
             self.show();
@@ -1093,11 +1145,12 @@ impl AppsHolder {
         was_open
     }
 
-    /// APPS-11: App info, Uninstall when the user can uninstall the app (APPS-13), Hide
-    /// (APPS-19), Edit applications unless edit mode is on, then the app's first shortcuts. The
-    /// system offers shortcuts only while MeeGone is the default home app; otherwise, or if it
-    /// can't say, the menu has none. A folder's menu offers Rename folder, then Edit
-    /// applications. In edit mode, the moves take Edit applications' place ([`Self::moves`]).
+    /// APPS-11: the app's first shortcuts, App info, Move out of folder for an app in the open
+    /// folder outside edit mode (ADR 0047), Hide (APPS-19), Uninstall when the user can
+    /// uninstall the app (APPS-13), then Edit applications unless edit mode is on. The system
+    /// offers shortcuts only while MeeGone is the default home app; otherwise, or if it can't
+    /// say, the menu has none. A folder's menu offers Rename folder, then Edit applications. In
+    /// edit mode, the moves take Edit applications' place ([`Self::moves`]).
     fn open_menu(&mut self, key: CellKey) {
         let mut items = Vec::new();
         match &key {
@@ -1105,11 +1158,23 @@ impl AppsHolder {
                 let Some(app) = self.state.app(id) else {
                     return;
                 };
+                let can_uninstall = app.can_uninstall;
+                let shortcuts = self.apps.shortcuts(id).unwrap_or_default();
+                items.extend(
+                    shortcuts
+                        .into_iter()
+                        .take(MAX_SHORTCUTS)
+                        .map(AppMenuItem::Shortcut),
+                );
                 items.push(AppMenuItem::AppInfo);
-                if app.can_uninstall {
-                    items.push(AppMenuItem::Uninstall);
+                let in_open_folder = self.state.place_of(Surface::Folder, &key).is_some();
+                if in_open_folder && !self.state.edit_mode && self.layout.is_some() {
+                    items.push(AppMenuItem::MoveOutOfFolder);
                 }
                 items.push(AppMenuItem::Hide);
+                if can_uninstall {
+                    items.push(AppMenuItem::Uninstall);
+                }
             }
             CellKey::Folder(_) if self.has(&key) => items.push(AppMenuItem::RenameFolder),
             CellKey::Folder(_) => return,
@@ -1118,15 +1183,6 @@ impl AppsHolder {
             items.extend(self.moves(&key));
         } else {
             items.push(AppMenuItem::EditApplications);
-        }
-        if let CellKey::App(id) = &key {
-            let shortcuts = self.apps.shortcuts(id).unwrap_or_default();
-            items.extend(
-                shortcuts
-                    .into_iter()
-                    .take(MAX_SHORTCUTS)
-                    .map(AppMenuItem::Shortcut),
-            );
         }
         self.close_search();
         self.state.menu = Some(Arc::new(AppMenu { item: key, items }));
@@ -1151,7 +1207,10 @@ impl AppsHolder {
                 Ok(())
             }
             (AppMenuItem::RenameFolder, CellKey::Folder(folder)) => {
-                self.state.renaming = Some(*folder);
+                self.open_folder(*folder);
+                if self.state.open_folder == Some(*folder) && self.layout.is_some() {
+                    self.state.renaming = Some(*folder);
+                }
                 Ok(())
             }
             (
@@ -1178,10 +1237,14 @@ impl AppsHolder {
                 }
                 Ok(())
             }
-            (AppMenuItem::MoveOutOfFolder, CellKey::App(app)) => {
+            (AppMenuItem::MoveOutOfFolder, CellKey::App(app)) if self.state.edit_mode => {
                 if self.edit(|layout, shown| folders::move_out(layout, shown, app)) {
                     self.commit();
                 }
+                Ok(())
+            }
+            (AppMenuItem::MoveOutOfFolder, CellKey::App(app)) => {
+                self.move_out_to_end(app);
                 Ok(())
             }
             _ => Ok(()),
@@ -1225,10 +1288,13 @@ impl AppsHolder {
                     name: app.label.clone(),
                     work: app.work,
                 }),
-                Some(GridItem::Folder { id, name, .. }) => items.push(AppMenuItem::MoveInto {
-                    folder: *id,
-                    name: name.clone(),
-                }),
+                Some(folder @ GridItem::Folder { id, name, .. }) => {
+                    items.push(AppMenuItem::MoveInto {
+                        folder: *id,
+                        name: name.clone(),
+                        category: folder.category(),
+                    });
+                }
                 None => {}
             },
             Surface::Folder => items.push(AppMenuItem::MoveOutOfFolder),
@@ -1314,6 +1380,80 @@ impl AppsHolder {
         }
     }
 
+    /// "Move out of folder" outside edit mode: `app` goes to the grid's end, saved at once, the
+    /// folder closes, and a brief message says where it went (FOLD-05, ADR 0047). A folder left
+    /// with one app turns back into it (FOLD-06).
+    fn move_out_to_end(&mut self, app: &AppId) {
+        let Some(label) = self.state.app(app).map(|found| found.label.clone()) else {
+            return;
+        };
+        let Some(layout) = self.layout.take() else {
+            return;
+        };
+        let kept = match folders::take_out(&layout, &self.shown, app, usize::MAX) {
+            Some(out) => folders::tidy(&out),
+            None => {
+                self.layout = Some(layout);
+                return;
+            }
+        };
+        self.save(&kept);
+        self.layout = Some(kept);
+        self.close_folder();
+        self.show();
+        self.notify(AppsNotice::MovedToEnd { label });
+    }
+
+    /// APPS-14: edit mode's Sort A–Z, after the user confirmed it. A drag's draft is dropped
+    /// first. The order before is kept for Undo; a grid in order already says so instead.
+    fn sort_a_to_z(&mut self) {
+        if !self.state.edit_mode {
+            return;
+        }
+        self.cancel_draft();
+        let Some(layout) = self.layout.take() else {
+            return;
+        };
+        match folders::sort_a_to_z(&layout, &self.shown) {
+            Some(sorted) => {
+                self.save(&sorted);
+                self.layout = Some(sorted);
+                self.sort_undo = Some(layout);
+                self.state.sort_undo_offered = true;
+                self.show();
+                self.notify(AppsNotice::Sorted);
+            }
+            None => {
+                self.layout = Some(layout);
+                self.notify(AppsNotice::AlreadySorted);
+            }
+        }
+    }
+
+    /// Undo after Sort A–Z: the order before it is back, and saved, while nothing else was
+    /// saved since (APPS-14).
+    fn undo_sort(&mut self) {
+        let Some(before) = self.sort_undo.take() else {
+            return;
+        };
+        self.state.sort_undo_offered = false;
+        self.cancel_draft();
+        self.save(&before);
+        self.layout = Some(before);
+        self.show();
+    }
+
+    fn forget_sort_undo(&mut self) {
+        self.sort_undo = None;
+        self.state.sort_undo_offered = false;
+    }
+
+    /// Has the host show `notice`, once.
+    fn notify(&mut self, notice: AppsNotice) {
+        self.state.notice = Some(notice);
+        self.state.notices = self.state.notices.wrapping_add(1);
+    }
+
     /// FOLD-03: the trimmed name, at most [`MAX_FOLDER_NAME`] characters, kept in the layout
     /// and in any draft, and saved. A folder that has gone is left alone.
     fn rename(&mut self, folder: FolderId, name: &str) {
@@ -1397,6 +1537,14 @@ impl StateHolder for AppsHolder {
                 self.state.menu = None;
                 self.exit_edit_mode();
             }
+            AppsIntent::EmptyTapped => {
+                if self.state.menu.is_none()
+                    && self.state.open_folder.is_none()
+                    && self.state.search.is_none()
+                {
+                    self.exit_edit_mode();
+                }
+            }
             AppsIntent::Arrange { item, to } => {
                 self.edit(|layout, shown| folders::arrange(layout, shown, &item, to));
             }
@@ -1439,12 +1587,14 @@ impl StateHolder for AppsHolder {
                 self.close_folder();
             }
             AppsIntent::StartRename(folder) => {
-                if self.has(&CellKey::Folder(folder)) && self.layout.is_some() {
+                if self.state.open_folder == Some(folder) && self.layout.is_some() {
                     self.state.renaming = Some(folder);
                 }
             }
             AppsIntent::RenameFolder { folder, name } => self.rename(folder, &name),
-            AppsIntent::CancelRename => self.state.renaming = None,
+            AppsIntent::SortAToZ => self.sort_a_to_z(),
+            AppsIntent::UndoSort => self.undo_sort(),
+            AppsIntent::ForgetSortUndo => self.forget_sort_undo(),
             AppsIntent::Scrolled(px) => {
                 if px.is_finite() {
                     self.state.scroll_px = px.max(0.0);
@@ -1491,7 +1641,7 @@ impl StateHolder for AppsHolder {
 #[cfg(test)]
 mod tests {
     use meegone_apps_data::{LayoutEntry, PersistentLayoutStore, Restore};
-    use meegone_core_data::fakes::{FakeStorage, Fakes, app, app_id, work_app};
+    use meegone_core_data::fakes::{FakeStorage, Fakes, app, app_id, in_category, work_app};
     use meegone_core_data::storage::format::seal;
     use meegone_core_data::{PersistentSettingsStore, ProfileId, StoredFile};
 
@@ -1879,7 +2029,7 @@ mod tests {
     }
 
     #[test]
-    fn an_apps_menu_offers_app_info_uninstall_hide_and_edit_applications() {
+    fn an_apps_menu_offers_app_info_hide_uninstall_and_edit_applications() {
         // APPS-11, APPS-13, APPS-19: a system app can't be uninstalled, so its menu doesn't
         // offer it. It can still be hidden.
         let fakes = Fakes::default();
@@ -1900,8 +2050,8 @@ mod tests {
                 item: CellKey::App(app_id("mail")),
                 items: vec![
                     AppMenuItem::AppInfo,
-                    AppMenuItem::Uninstall,
                     AppMenuItem::Hide,
+                    AppMenuItem::Uninstall,
                     AppMenuItem::EditApplications,
                 ],
             })
@@ -1925,7 +2075,7 @@ mod tests {
 
     #[test]
     fn shortcuts_appear_only_while_meegone_is_the_default_home_app() {
-        // APPS-11: at most four, after the fixed items.
+        // APPS-11: at most four, before the fixed items (ADR 0047).
         let fakes = Fakes::default();
         install(&fakes, &[("mail", "Mail")]);
         let ids = ["inbox", "compose", "anna", "ben", "cleo"];
@@ -1942,16 +2092,16 @@ mod tests {
         holder.handle(AppsIntent::OpenMenu(CellKey::App(app_id("mail"))));
         let items = menu(&holder).unwrap();
         assert_eq!(
-            items[..4],
+            items[MAX_SHORTCUTS..],
             [
                 AppMenuItem::AppInfo,
-                AppMenuItem::Uninstall,
                 AppMenuItem::Hide,
+                AppMenuItem::Uninstall,
                 AppMenuItem::EditApplications
             ]
         );
         assert_eq!(
-            items[4..],
+            items[..MAX_SHORTCUTS],
             ids[..MAX_SHORTCUTS]
                 .iter()
                 .map(|id| AppMenuItem::Shortcut(shortcut("mail", id)))
@@ -2116,8 +2266,8 @@ mod tests {
             menu(&holder),
             Some(vec![
                 AppMenuItem::AppInfo,
-                AppMenuItem::Uninstall,
-                AppMenuItem::Hide
+                AppMenuItem::Hide,
+                AppMenuItem::Uninstall
             ])
         );
     }
@@ -3360,7 +3510,8 @@ mod tests {
                 AppMenuItem::MoveToEnd,
                 AppMenuItem::MoveInto {
                     folder,
-                    name: String::new()
+                    name: String::new(),
+                    category: AppCategory::Undefined,
                 },
             ]
         );
@@ -3477,6 +3628,7 @@ mod tests {
             AppMenuItem::MoveInto {
                 folder,
                 name: String::new(),
+                category: AppCategory::Undefined,
             },
         );
         assert_eq!(labels(holder.state()), ["[]", "Phone"]);
@@ -3521,12 +3673,217 @@ mod tests {
     }
 
     #[test]
+    fn sort_a_to_z_puts_folders_first_then_the_apps_and_undo_puts_it_back() {
+        // APPS-14
+        let fakes = Fakes::default();
+        let (storage, layout, mut holder) = folder_of_two(&fakes);
+        holder.handle(AppsIntent::Move {
+            item: CellKey::App(app_id("phone")),
+            to: 0,
+        });
+        holder.handle(AppsIntent::MoveInFolder {
+            app: app_id("maps"),
+            to: 0,
+        });
+        assert_eq!(labels(holder.state()), ["Phone", "Camera", "[]"]);
+        let before = saved_order(&layout);
+        storage.writes.lock().unwrap().clear();
+
+        // Only in edit mode.
+        holder.handle(AppsIntent::ExitEditMode);
+        holder.handle(AppsIntent::SortAToZ);
+        assert_eq!(holder.state().notices, 0);
+        holder.handle(AppsIntent::EnterEditMode);
+
+        holder.handle(AppsIntent::SortAToZ);
+        assert_eq!(labels(holder.state()), ["[]", "Camera", "Phone"]);
+        assert_eq!(saved_order(&layout), ["[]", "camera", "phone"]);
+        let GridItem::Folder { apps, .. } = &holder.state().items[0] else {
+            panic!("a folder first");
+        };
+        let inside: Vec<&str> = apps.iter().map(|app| app.label.as_str()).collect();
+        assert_eq!(inside, ["Mail", "Maps"]);
+        assert_eq!(storage.writes.lock().unwrap().len(), 1);
+        assert_eq!(
+            (holder.state().notice.clone(), holder.state().notices),
+            (Some(AppsNotice::Sorted), 1)
+        );
+        assert!(holder.state().sort_undo_offered);
+
+        // Undo works after edit mode ends, while the message shows.
+        holder.handle(AppsIntent::ExitEditMode);
+        holder.handle(AppsIntent::UndoSort);
+        assert_eq!(labels(holder.state()), ["Phone", "Camera", "[]"]);
+        assert_eq!(saved_order(&layout), before);
+        assert!(!holder.state().sort_undo_offered);
+        // Once.
+        holder.handle(AppsIntent::UndoSort);
+        assert_eq!(storage.writes.lock().unwrap().len(), 2);
+
+        // In order already: it says so, and saves nothing. Its message replaces the one
+        // offering Undo, which then goes.
+        holder.handle(AppsIntent::EnterEditMode);
+        holder.handle(AppsIntent::SortAToZ);
+        holder.handle(AppsIntent::SortAToZ);
+        assert_eq!(holder.state().notice, Some(AppsNotice::AlreadySorted));
+        assert_eq!(holder.state().notices, 3);
+        assert_eq!(storage.writes.lock().unwrap().len(), 3);
+        holder.handle(AppsIntent::ForgetSortUndo);
+        assert!(!holder.state().sort_undo_offered);
+    }
+
+    #[test]
+    fn a_tap_on_empty_space_ends_edit_mode_unless_something_is_open() {
+        // APPS-12, ADR 0047
+        let fakes = Fakes::default();
+        let (_, _, mut holder) = folder_of_two(&fakes);
+        holder.handle(AppsIntent::OpenFolder(folder_id(holder.state())));
+        holder.handle(AppsIntent::EmptyTapped);
+        assert!(holder.state().edit_mode);
+        holder.handle(AppsIntent::CloseFolder);
+        holder.handle(AppsIntent::OpenMenu(CellKey::App(app_id("phone"))));
+        holder.handle(AppsIntent::EmptyTapped);
+        assert!(holder.state().edit_mode);
+        holder.handle(AppsIntent::CloseMenu);
+
+        holder.handle(AppsIntent::EmptyTapped);
+        assert!(!holder.state().edit_mode);
+    }
+
+    #[test]
+    fn another_change_saved_or_the_message_going_withdraws_undo() {
+        // APPS-14
+        let fakes = Fakes::default();
+        let (_, layout, mut holder) = editing(&fakes);
+        holder.handle(AppsIntent::Move {
+            item: CellKey::App(app_id("phone")),
+            to: 0,
+        });
+        holder.handle(AppsIntent::SortAToZ);
+        holder.handle(AppsIntent::ForgetSortUndo);
+        assert!(!holder.state().sort_undo_offered);
+        holder.handle(AppsIntent::UndoSort);
+        assert_eq!(saved_order(&layout), ["camera", "mail", "maps", "phone"]);
+
+        holder.handle(AppsIntent::Move {
+            item: CellKey::App(app_id("phone")),
+            to: 0,
+        });
+        holder.handle(AppsIntent::SortAToZ);
+        assert!(holder.state().sort_undo_offered);
+        holder.handle(AppsIntent::Move {
+            item: CellKey::App(app_id("maps")),
+            to: 0,
+        });
+        assert!(!holder.state().sort_undo_offered);
+        holder.handle(AppsIntent::UndoSort);
+        assert_eq!(saved_order(&layout), ["maps", "camera", "mail", "phone"]);
+    }
+
+    #[test]
+    fn sorting_keeps_the_slots_of_hidden_apps() {
+        // APPS-14, APPS-19: a hidden app shows again where it was.
+        let fakes = Fakes::default();
+        let (_, layout, mut holder) = editing(&fakes);
+        holder.handle(AppsIntent::Move {
+            item: CellKey::App(app_id("phone")),
+            to: 0,
+        });
+        holder.handle(AppsIntent::ExitEditMode);
+        holder.handle(AppsIntent::OpenMenu(CellKey::App(app_id("camera"))));
+        holder.handle(AppsIntent::ChooseMenuItem(AppMenuItem::Hide));
+        holder.handle(AppsIntent::EnterEditMode);
+
+        holder.handle(AppsIntent::SortAToZ);
+        assert_eq!(labels(holder.state()), ["Mail", "Maps", "Phone"]);
+        assert_eq!(saved_order(&layout), ["mail", "camera", "maps", "phone"]);
+    }
+
+    #[test]
+    fn move_out_of_folder_outside_edit_mode_goes_to_the_end_and_says_so() {
+        // FOLD-05, FOLD-06, ADR 0047
+        let fakes = Fakes::default();
+        let (_, layout, mut holder) = folder_of_two(&fakes);
+        let folder = folder_id(holder.state());
+        holder.handle(AppsIntent::ExitEditMode);
+
+        // Not offered for an app in a closed folder, nor in the grid.
+        holder.handle(AppsIntent::OpenMenu(CellKey::App(app_id("phone"))));
+        assert!(
+            !menu(&holder)
+                .unwrap()
+                .contains(&AppMenuItem::MoveOutOfFolder)
+        );
+
+        holder.handle(AppsIntent::OpenFolder(folder));
+        holder.handle(AppsIntent::OpenMenu(CellKey::App(app_id("mail"))));
+        assert_eq!(
+            menu(&holder).unwrap(),
+            [
+                AppMenuItem::AppInfo,
+                AppMenuItem::MoveOutOfFolder,
+                AppMenuItem::Hide,
+                AppMenuItem::Uninstall,
+                AppMenuItem::EditApplications,
+            ]
+        );
+        holder.handle(AppsIntent::ChooseMenuItem(AppMenuItem::MoveOutOfFolder));
+
+        // The folder left with one app turns back into it.
+        assert_eq!(labels(holder.state()), ["Camera", "Maps", "Phone", "Mail"]);
+        assert_eq!(saved_order(&layout), ["camera", "maps", "phone", "mail"]);
+        assert_eq!(holder.state().open_folder, None);
+        assert_eq!(
+            holder.state().notice,
+            Some(AppsNotice::MovedToEnd {
+                label: "Mail".into()
+            })
+        );
+    }
+
+    #[test]
+    fn a_folder_is_named_after_the_category_its_apps_share() {
+        // FOLD-07
+        let fakes = Fakes::default();
+        let game = |package: &str, label: &str| in_category(app(package, label), AppCategory::Game);
+        *fakes.apps.apps.lock().unwrap() = vec![
+            game("chess", "Chess"),
+            game("go", "Go"),
+            in_category(app("maps", "Maps"), AppCategory::Maps),
+            app("notes", "Notes"),
+        ];
+        let mut holder = holder(&fakes, &layout_store());
+        holder.handle(AppsIntent::EnterEditMode);
+        holder.handle(AppsIntent::Group {
+            app: app_id("go"),
+            with: CellKey::App(app_id("chess")),
+        });
+        assert_eq!(holder.state().items[0].category(), AppCategory::Game);
+        // The menu's "Move into…" names it so too.
+        holder.handle(AppsIntent::OpenMenu(CellKey::App(app_id("maps"))));
+        assert_eq!(holder.state().items[1].category(), AppCategory::Maps);
+
+        // An app of another category, or of none, leaves it "Folder".
+        holder.handle(AppsIntent::Group {
+            app: app_id("notes"),
+            with: CellKey::Folder(folder_id(holder.state())),
+        });
+        assert_eq!(holder.state().items[0].category(), AppCategory::Undefined);
+        // The name the user gives wins; it is the only one saved.
+        assert_eq!(labels(holder.state())[0], "[]");
+    }
+
+    #[test]
     fn renaming_trims_caps_and_saves_the_name() {
         // FOLD-03
         let fakes = Fakes::default();
         let (_, layout, mut holder) = folder_of_two(&fakes);
         let folder = folder_id(holder.state());
 
+        // Only the open folder's name is typed, in its panel's title.
+        holder.handle(AppsIntent::StartRename(folder));
+        assert_eq!(holder.state().renaming, None);
+        holder.handle(AppsIntent::OpenFolder(folder));
         holder.handle(AppsIntent::StartRename(folder));
         assert_eq!(holder.state().renaming, Some(folder));
         holder.handle(AppsIntent::RenameFolder {
@@ -3558,9 +3915,15 @@ mod tests {
         });
         holder.handle(AppsIntent::StartRename(FolderId(99)));
         assert_eq!(holder.state().renaming, None);
+        // Closing the folder ends the typing; the host keeps what was typed.
         holder.handle(AppsIntent::StartRename(folder));
-        holder.handle(AppsIntent::CancelRename);
+        holder.handle(AppsIntent::CloseFolder);
         assert_eq!(holder.state().renaming, None);
+        holder.handle(AppsIntent::RenameFolder {
+            folder,
+            name: "Trips".into(),
+        });
+        assert_eq!(saved_order(&layout)[1], "[Trips]");
     }
 
     #[test]
@@ -3597,7 +3960,9 @@ mod tests {
             [AppMenuItem::RenameFolder, AppMenuItem::EditApplications]
         );
 
+        // Rename folder opens it with its name ready to type (FOLD-03, ADR 0047).
         holder.handle(AppsIntent::ChooseMenuItem(AppMenuItem::RenameFolder));
+        assert_eq!(holder.state().open_folder, Some(folder));
         assert_eq!(holder.state().renaming, Some(folder));
         assert_eq!(holder.state().menu, None);
 

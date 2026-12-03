@@ -16,7 +16,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
 import android.os.MessageQueue;
-import android.text.InputFilter;
 import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
@@ -35,7 +34,6 @@ import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -157,7 +155,6 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private static final int FOLDER_ROWS = 68;
     // Renaming a folder (FOLD-03):
     private static final int RENAMING = 69; // its id, or -1
-    private static final int RENAMING_CELL = 70; // its grid cell, or -1
     private static final int APP_MENU_SURFACE = 71;
     private static final int SCRIM = 72; // the open folder's scrim's opacity, 0 to 255
     // Search (SRCH-01 to SRCH-05, ANIM-16, ADR 0016):
@@ -273,7 +270,9 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private static final int RISE = 180; // how far a pill or a message rises, in 1/100 dp
     // The ages shown in Events and Recent (ADR 0046):
     private static final int TICK_IN_MS = 181; // when one says something else, or -1
-    private static final int FRAME_SIZE = 182;
+    // Applications' brief messages (APPS-14, ADR 0047):
+    private static final int APPS_NOTICES = 182; // changes when there is a new one
+    private static final int FRAME_SIZE = 183;
     /** The parts of MeeGone that fail on their own, as the Rust app's {@code Feature} numbers them. */
     private static final int FEATURE_APPLICATIONS = 0;
     private static final int FEATURE_EVENTS = 1;
@@ -308,8 +307,6 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private static final int FOLDER_COLUMNS = 4;
     /** A zero-width space: added to an announcement that repeats the last, so it is read. */
     private static final String UNSPOKEN = "\u200B";
-    /** The longest name a folder takes, as {@code MAX_FOLDER_NAME} in the Rust app. */
-    private static final int MAX_FOLDER_NAME = 64;
 
     private static final int VIEWS = 3;
     private static final int EVENTS = 0;
@@ -335,7 +332,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private static final int APP_MENU_CLOSED = -2;
     // The fields of one item in nativeAppMenu, mirrored in menu_item_fields in src/android.rs:
     // its kind, then a name, then whether that is a work app's.
-    private static final int APP_MENU_FIELDS = 3;
+    private static final int APP_MENU_FIELDS = 4;
     private static final int APP_MENU_SHORTCUT = 3;
     // Edit mode's moves (ADR 0039): to the start, earlier, later and to the end, then into a
     // folder with the next app, into the next folder, and out of the open folder.
@@ -374,6 +371,10 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private static final int[] EVENTS_MENU_GLYPHS = {R.drawable.glyph_x, R.drawable.glyph_bell};
     /** Uninstall, the app menu's one item in the danger colour. */
     private static final int APP_MENU_UNINSTALL = 1;
+    /** Applications' brief messages, by their kind in notice_fields in src/android.rs. */
+    private static final int NOTICE_SORTED = 0;
+    private static final int NOTICE_ALREADY_SORTED = 1;
+    private static final int NOTICE_MOVED_TO_END = 2;
     private static final int SETTINGS_AT_LOCK_SCREEN_IMAGE = 2;
 
     private final int[] frame = new int[FRAME_SIZE];
@@ -432,6 +433,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     };
     /** Edit mode's pills at the foot of Applications (APPS-12, ADR 0045): Done ends it. */
     private final PillBar editPills;
+    /** Edit mode's Sort A–Z, beside Done (APPS-14). */
+    private final TextView sort;
     private final TextView done;
     /** How far the pills, the banner and the indicator stay above the safe area's bottom. */
     private final int footMargin;
@@ -631,12 +634,10 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private int folderCovering = -1;
     /** The open folder's cell in the grid, which screen readers' focus goes back to. */
     private int folderCellShown = -1;
-    /** The folder the rename dialog is for, or -1, and the dialog while it shows (FOLD-03). */
-    private int renameShown = -1;
-    private AlertDialog renameDialog;
-    /** The rename dialog's field, and whether the dialog is in a light theme. */
-    private EditText renameField;
-    private boolean renameLight;
+    /** Sort A–Z's confirmation, while it shows (APPS-14). */
+    private AlertDialog sortDialog;
+    /** Applications' brief messages as last shown, or -1 before the first frame (ADR 0047). */
+    private int noticesShown = -1;
     /** How far content stays from each edge, in px (HOME-11). */
     private Insets safe = Insets.NONE;
 
@@ -658,7 +659,11 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         folderPanel = new FolderPanel(context, folderApps, apps, folder -> {
             nativeRenameRequested(folder);
             apply();
-        }, folder -> {
+        }, (folder, name) -> post(() -> {
+            // After the frame being drawn, which may be what closed the folder.
+            nativeFolderRenamed(folder, name);
+            apply();
+        }), folder -> {
             nativeCloseFolder();
             apply();
         });
@@ -673,6 +678,9 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             String message = nativeSearchWeb();
             apply();
             toast(message);
+        }, () -> {
+            nativeSearchCancelled();
+            apply();
         });
         searchPanel.setScreen(this);
         eventsHeader = new EventsHeader(context, this::openAlarm);
@@ -746,6 +754,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         });
         editPills = new PillBar(context);
         done = editPills.add(R.string.edit_done, apps::done);
+        sort = editPills.add(R.string.sort_a_to_z, this::confirmSort);
         // Restart MeeGone, on any card that says a part stopped working (ADR 0043).
         Runnable restart = () -> Restart.now((Activity) getContext());
         applicationsStopped = new StoppedCard(context, R.string.stopped_applications, restart);
@@ -1440,9 +1449,10 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     }
 
     /**
-     * In Recent's close mode, a tap where nothing takes taps leaves it (REC-07): a finger lifted
-     * within the touch slop, before the long-press time, with nothing else having taken the
-     * gesture.
+     * In Recent's close mode, a tap where nothing takes taps leaves it (REC-07), and so does one
+     * in Applications' edit mode, as Done does (APPS-12, ADR 0047): a finger lifted within the
+     * touch slop, before the long-press time, with nothing else having taken the gesture and no
+     * menu, folder or brief message under it.
      */
     private void watchForTap(MotionEvent event) {
         switch (event.getActionMasked()) {
@@ -1462,6 +1472,12 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 if (tap && frame[CURRENT] == RECENT_VIEW && frame[RECENT_CLOSE] != 0
                         && touchTarget(this, pages[RECENT_VIEW], tapX, tapY) == null) {
                     nativeRecentEmptyTapped();
+                    apply();
+                } else if (tap && frame[CURRENT] == APPLICATIONS && frame[EDITING] != 0
+                        && frame[FOLDER] < 0 && !menuOpen()
+                        && touchTarget(this, pages[APPLICATIONS], tapX, tapY) == null
+                        && touchTarget(this, toastView, tapX, tapY) == null) {
+                    nativeAppsEmptyTapped();
                     apply();
                 }
                 break;
@@ -1775,9 +1791,12 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         idleAsked = false;
         removeCallbacks(longPress);
         icons.stopWatching();
-        // The activity is going: its dialog goes with it, and the Rust app keeps the rename
-        // open for the next one.
-        closeRenameDialog();
+        // The activity is going: Sort A–Z's confirmation goes with it.
+        if (sortDialog != null) {
+            AlertDialog dialog = sortDialog;
+            sortDialog = null;
+            dialog.dismiss();
+        }
         themeFade.clear();
         super.onDetachedFromWindow();
     }
@@ -1877,6 +1896,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         applyFolder();
         applySearch(applications);
         applyPills();
+        applyNotices();
         if (current != announced) {
             announced = current;
             // A view's element or a key that switched reads the new view's element instead.
@@ -1958,7 +1978,6 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         }
         applyStopped();
         applyMenu();
-        applyRename();
         int offered = (frame[SEARCH] & SEARCH_OFFERED) != 0 ? 1 : 0;
         int density = frame[RECENT_DENSITY_OFFERED] != 0 ? frame[RECENT_ROWS] : 0;
         if (frame[MENU_OFFERED] != menuOffered || offered != searchOffered
@@ -2022,7 +2041,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             folderIcon.set(left, top, left + iconPx, top + iconPx);
         }
         folderPanel.apply(folder, frame[FOLDER_OPEN] != 0, frame[FOLDER_PROGRESS], folderIcon,
-                cell == null ? null : cell.name(), frame[SCRIM], foreground, surface);
+                cell == null ? null : cell.label(), cell == null ? null : cell.name(),
+                frame[RENAMING], frame[SCRIM], palette);
         int covering = folder >= 0 && frame[FOLDER_OPEN] != 0 ? 1 : 0;
         if (covering != 0) {
             folderCellShown = frame[FOLDER_CELL];
@@ -2110,94 +2130,6 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         toastView.show(text);
     }
 
-    /**
-     * Asks for a folder's new name while the Rust app says it is being renamed (FOLD-03): a
-     * dialog with the name as it is, at most {@link #MAX_FOLDER_NAME} characters. OK names it,
-     * and Cancel, Back or a touch outside leaves it. In its own window, the dialog has the
-     * keyboard and Back to itself.
-     *
-     * <p>It follows MeeGone's theme, not the system's (THEME-03). It is another window, so it
-     * can't fade with the screen: when the theme changes while it is open, it opens again in
-     * the new one at once, with the name as it was being typed (THEME-06, ADR 0033).
-     */
-    private void applyRename() {
-        int folder = frame[RENAMING];
-        boolean light = Color.luminance(background) > 0.5f;
-        boolean retheme = renameDialog != null && folder == renameShown && light != renameLight;
-        if (folder == renameShown && !retheme) {
-            return;
-        }
-        CharSequence typed = null;
-        int selectionStart = 0;
-        int selectionEnd = 0;
-        if (retheme) {
-            typed = renameField.getText().toString();
-            selectionStart = renameField.getSelectionStart();
-            selectionEnd = renameField.getSelectionEnd();
-        }
-        closeRenameDialog();
-        renameShown = folder;
-        if (folder < 0 || !isAttachedToWindow()) {
-            return;
-        }
-        AppCell cell = apps.cellAt(frame[RENAMING_CELL]);
-        String name = cell == null ? "" : cell.label();
-        EditText field = new EditText(getContext());
-        field.setSingleLine(true);
-        field.setHint(R.string.folder_name);
-        field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(MAX_FOLDER_NAME)});
-        if (typed == null) {
-            field.setText(name);
-            field.setSelectAllOnFocus(true);
-        } else {
-            field.setText(typed);
-            int length = field.length();
-            field.setSelection(Math.min(Math.max(selectionStart, 0), length),
-                    Math.min(Math.max(selectionEnd, 0), length));
-        }
-        FrameLayout box = new FrameLayout(getContext());
-        box.setPaddingRelative(dp(24), dp(8), dp(24), 0);
-        box.addView(field);
-        AlertDialog dialog = Dialogs.builder(getContext(), light)
-                .setTitle(R.string.menu_rename_folder)
-                .setView(box)
-                .setPositiveButton(android.R.string.ok, (shown, which) -> {
-                    renameDialog = null;
-                    nativeFolderRenamed(folder, field.getText().toString());
-                    apply();
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .create();
-        renameDialog = dialog;
-        renameField = field;
-        renameLight = light;
-        dialog.getWindow().setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-        // Laid out as the device's light or dark dialogs, matched to MeeGone's theme, and drawn
-        // in MeeGone's colours (THEME-03, A11Y-03).
-        showDialog(dialog, () -> {
-            // Dismissed by the user, not by OK or by the Rust app.
-            if (renameDialog == dialog) {
-                renameDialog = null;
-                nativeRenameCancelled();
-                apply();
-            }
-        });
-        Dialogs.colourField(field, foreground, dim, frame[ACCENT]);
-        field.requestFocus();
-    }
-
-    /** Closes the rename dialog without telling the Rust app. */
-    private void closeRenameDialog() {
-        AlertDialog dialog = renameDialog;
-        renameDialog = null;
-        renameField = null;
-        if (dialog != null) {
-            dialog.dismiss();
-        }
-        renameShown = -1;
-    }
-
     /** The view's name and place for screen readers, e.g. "Applications, 2 of 3" (A11Y-08). */
     private String viewPosition(int view) {
         return getResources().getString(R.string.view_position,
@@ -2223,14 +2155,89 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private void applyPills() {
         boolean on = frame[EDITING] != 0;
         editPills.present(frame[EDIT_PILLS_IN], shown(EDIT_PILLS_IN), frame[RISE]);
-        done.setEnabled(on);
-        // Under an open folder's scrim, screen readers skip it, as they skip the grid.
+        // Under an open folder's scrim, screen readers skip them, as they skip the grid.
         boolean covered = frame[FOLDER] >= 0 && frame[FOLDER_OPEN] != 0;
-        done.setImportantForAccessibility(on && !covered
-                ? IMPORTANT_FOR_ACCESSIBILITY_YES
-                : IMPORTANT_FOR_ACCESSIBILITY_NO);
-        // Nor is it a keyboard's stop there (A11Y-06).
-        done.setFocusable(on && !covered);
+        for (TextView pill : new TextView[] {done, sort}) {
+            pill.setEnabled(on);
+            pill.setImportantForAccessibility(on && !covered
+                    ? IMPORTANT_FOR_ACCESSIBILITY_YES
+                    : IMPORTANT_FOR_ACCESSIBILITY_NO);
+            // Nor are they a keyboard's stops there (A11Y-06).
+            pill.setFocusable(on && !covered);
+        }
+        if (!on && sortDialog != null) {
+            // Edit mode ended: there is nothing left to sort from.
+            AlertDialog dialog = sortDialog;
+            sortDialog = null;
+            dialog.dismiss();
+        }
+    }
+
+    /**
+     * Edit mode's Sort A–Z asks first, saying what it does (APPS-14): folders first, then the
+     * apps in alphabetical order. Sort puts them so; the message after it offers Undo.
+     */
+    private void confirmSort() {
+        if (sortDialog != null || frame[EDITING] == 0) {
+            return;
+        }
+        AlertDialog dialog = Dialogs.builder(getContext(), Color.luminance(background) > 0.5f)
+                .setTitle(R.string.sort_a_to_z_title)
+                .setMessage(R.string.sort_a_to_z_message)
+                .setPositiveButton(R.string.sort_a_to_z_confirm, (shown, which) -> {
+                    nativeAppsSort();
+                    apply();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        sortDialog = dialog;
+        showDialog(dialog, () -> {
+            if (sortDialog == dialog) {
+                sortDialog = null;
+            }
+        });
+    }
+
+    /**
+     * Shows Applications' new brief message, once (ADR 0047): after Sort A–Z, with Undo while it
+     * shows (APPS-14); or where "Move out of folder" put an app.
+     */
+    private void applyNotices() {
+        int notices = frame[APPS_NOTICES];
+        if (notices == noticesShown) {
+            return;
+        }
+        boolean first = noticesShown < 0;
+        noticesShown = notices;
+        if (first) {
+            // A message from before this view existed has had its moment.
+            return;
+        }
+        String[] notice = nativeAppsNotice();
+        if (notice == null || notice.length < 2) {
+            return;
+        }
+        Resources res = getResources();
+        switch (parseKind(notice[0])) {
+            case NOTICE_SORTED:
+                toastView.show(res.getString(R.string.apps_sorted),
+                        res.getString(R.string.action_undo), () -> {
+                            nativeAppsUndoSort();
+                            apply();
+                        }, () -> {
+                            nativeAppsSortUndoGone();
+                            apply();
+                        });
+                break;
+            case NOTICE_ALREADY_SORTED:
+                say(res.getString(R.string.apps_already_sorted));
+                break;
+            case NOTICE_MOVED_TO_END:
+                say(res.getString(R.string.app_moved_to_end, notice[1]));
+                break;
+            default:
+                break;
+        }
     }
 
     /** Whether what comes and goes at {@code slot}, from MENU_IN on, shows or is coming. */
@@ -3201,26 +3208,28 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 : getResources().getString(R.string.action_app_menu));
         String[] fields = nativeAppMenu();
         int count = fields == null ? 0 : fields.length / APP_MENU_FIELDS;
-        boolean divided = false;
+        boolean shortcuts = false;
         for (int i = 0; i < count; i++) {
             int kind = parseKind(fields[i * APP_MENU_FIELDS]);
             String name = orEmpty(fields[i * APP_MENU_FIELDS + 1]);
+            if (shortcuts && kind != APP_MENU_SHORTCUT) {
+                // The shortcuts come first, set apart from the app's own items (ADR 0047).
+                menu.divider();
+            }
+            shortcuts = kind == APP_MENU_SHORTCUT;
             CharSequence text;
             if (kind == APP_MENU_SHORTCUT) {
                 text = name;
-                if (!divided && i > 0) {
-                    menu.divider();
-                }
-                divided = true;
             } else if (kind == APP_MENU_MAKE_FOLDER) {
                 // "Make folder with Maps", the next app named as everywhere (A11Y-01).
                 boolean work = "1".equals(fields[i * APP_MENU_FIELDS + 2]);
                 text = getResources().getString(R.string.action_make_folder,
                         A11y.appName(getResources(), name, work));
             } else if (kind == APP_MENU_MOVE_INTO) {
-                // An unnamed folder shows as "Folder" (FOLD-03).
+                // An unnamed folder shows as its apps' category, or "Folder" (FOLD-03, FOLD-07).
                 text = getResources().getString(R.string.action_move_into,
-                        name.isEmpty() ? getResources().getString(R.string.folder) : name);
+                        FolderNames.of(getResources(), name,
+                                parseKind(fields[i * APP_MENU_FIELDS + 3])));
             } else if (kind >= 0 && kind < APP_MENU_ITEMS.length && APP_MENU_ITEMS[kind] != 0) {
                 text = getResources().getText(APP_MENU_ITEMS[kind]);
             } else {
@@ -3297,9 +3306,12 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             // The folder is where the app was.
             announce(getResources().getString(R.string.app_grouped, name));
             focusLater(apps.cellAt(place));
-        } else if (kind == APP_MENU_MOVE_OUT) {
+        } else if (kind == APP_MENU_MOVE_OUT && frame[EDITING] != 0) {
             announce(getResources().getString(R.string.app_moved_out, name));
             focusLater(folderApps.cellAt(Math.min(place, folderApps.cellCount() - 1)));
+        } else if (kind == APP_MENU_MOVE_OUT) {
+            // Its message says where it went, and the focus goes there (ADR 0047).
+            focusLater(apps.cellAt(apps.cellCount() - 1));
         }
     }
 
@@ -4045,7 +4057,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
 
     /** The dialog showing over the home views, or null. */
     AlertDialog auditDialog() {
-        return settingsDialog != null ? settingsDialog : renameDialog;
+        return settingsDialog != null ? settingsDialog : sortDialog;
     }
 
     /** The scrolling view that shows the most of what is on top, or null. */
@@ -4198,8 +4210,23 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     /** The user named {@code folder} {@code name}. */
     private native void nativeFolderRenamed(int folder, String name);
 
-    /** The user left the folder's name as it was. */
-    private native void nativeRenameCancelled();
+    /** Search's Cancel: search closes, and the grid shows again (SRCH-04). */
+    private native void nativeSearchCancelled();
+
+    /** In edit mode, a tap on Applications landed where nothing takes taps (APPS-12). */
+    private native void nativeAppsEmptyTapped();
+
+    /** The user confirmed Sort A–Z (APPS-14). */
+    private native void nativeAppsSort();
+
+    /** Undo, on the message after Sort A–Z (APPS-14). */
+    private native void nativeAppsUndoSort();
+
+    /** The message offering Undo went (APPS-14). */
+    private native void nativeAppsSortUndoGone();
+
+    /** Applications' last brief message: its kind and an app's label (ADR 0047). */
+    private native String[] nativeAppsNotice();
 
     /**
      * An item of the home menu was chosen, 0 to 2, or {@link #CLOSE_MENU} for a touch outside

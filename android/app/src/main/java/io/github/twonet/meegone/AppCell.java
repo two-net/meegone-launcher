@@ -33,7 +33,8 @@ import java.util.Objects;
  * of overlapping, and its 8 dp above and below leave 16 dp between rows. A pressed icon shrinks
  * (ANIM-10). An unavailable app's icon is drawn greyed and at half opacity, and its label and dot
  * in the secondary text colour, which keeps its contrast (APPS-09, A11Y-03). A new app has a
- * small dot in the accent colour before its label (APPS-07). As apps come and go, the grid
+ * 10 dp dot in the accent colour at its icon's top-end corner, ringed in the page's colour, as
+ * the ✕ is at the top-start one in edit mode (APPS-07, ADR 0045). As apps come and go, the grid
  * scales, fades and slides the whole cell (ANIM-21). While its icon is dragged, {@link
  * DragShadow} draws it, and the cell is a gap (APPS-11).
  *
@@ -64,8 +65,8 @@ final class AppCell extends View implements Audited {
     /** Above the icon and below the label: half the 16 dp between rows. */
     private static final float VERTICAL_PADDING_DP = 8f;
     private static final float SIDE_PADDING_DP = 4f;
-    private static final float DOT_DP = 6f;
-    private static final float DOT_GAP_DP = 4f;
+    private static final float DOT_DP = 10f;
+    private static final float DOT_RING_DP = 2f;
     /** An unavailable app's icon (APPS-09), as 0 to 255. */
     private static final int DIMMED_ICON_ALPHA = 128;
     /** A folder's preview, as {@code PREVIEW_INSET} and {@code PREVIEW_GAP} in the Rust app. */
@@ -105,11 +106,15 @@ final class AppCell extends View implements Audited {
     private final int verticalPaddingPx;
     private final int sidePaddingPx;
     private final int dotPx;
-    private final int dotGapPx;
+    private final int dotRingPx;
+    /** The new-app dot's ring, in the page's colour. */
+    private final Paint dotRing = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     /** Its place in the grid's cells. */
     private int index;
     private String label = "";
+    /** A folder's apps' shared category, which names it until the user does (FOLD-07). */
+    private int category = FolderNames.NONE;
     /** The app it launches, or null for a folder. */
     private String packageName;
     private String activity;
@@ -165,7 +170,7 @@ final class AppCell extends View implements Audited {
         verticalPaddingPx = Math.round(VERTICAL_PADDING_DP * density);
         sidePaddingPx = Math.round(SIDE_PADDING_DP * density);
         dotPx = Math.round(DOT_DP * density);
-        dotGapPx = Math.round(DOT_GAP_DP * density);
+        dotRingPx = Math.round(DOT_RING_DP * density);
         badge = new Badge(density);
         badgeInsetPx = Math.round(BADGE_INSET_DP * density);
         folderRing.setStyle(Paint.Style.STROKE);
@@ -200,15 +205,17 @@ final class AppCell extends View implements Audited {
 
     /**
      * Shows cell {@code index}: an app, or a folder of {@code count} apps when {@code
-     * packageName} is null, whose first apps {@code preview} names. Its icons are asked for
-     * again.
+     * packageName} is null, whose first apps {@code preview} names and whose apps share {@code
+     * category}, Android's number for it or -1 (FOLD-07). Its icons are asked for again.
      */
     void bind(int index, String label, String packageName, String activity, long profile,
             boolean available, boolean work, boolean isNew, boolean uninstallable, int count,
-            String[][] preview) {
+            String[][] preview, int category) {
         this.index = index;
         boolean labelChanged = !label.equals(this.label) || isNew != this.isNew
-                || (packageName == null) != (this.packageName == null);
+                || (packageName == null) != (this.packageName == null)
+                || category != this.category;
+        this.category = category;
         boolean otherApp = profile != this.profile
                 || !Objects.equals(packageName, this.packageName)
                 || !Objects.equals(activity, this.activity);
@@ -330,9 +337,12 @@ final class AppCell extends View implements Audited {
         return label;
     }
 
-    /** Its name as it shows: its label, or "Folder" for a folder with none (FOLD-03). */
+    /**
+     * Its name as it shows: its label, or for a folder with none its apps' shared category, or
+     * "Folder" (FOLD-03, FOLD-07).
+     */
     String name() {
-        return isFolder() && label.isEmpty() ? getResources().getString(R.string.folder) : label;
+        return isFolder() ? FolderNames.of(getResources(), label, category) : label;
     }
 
     /**
@@ -354,6 +364,7 @@ final class AppCell extends View implements Audited {
     void setColours(Palette palette, int page) {
         labelColour = palette.foreground;
         dotColour = palette.accent;
+        dotRing.setColor(page);
         dimColour = palette.dim;
         folderFill.setColor(palette.surface);
         folderRing.setColor((palette.dim & 0x00FFFFFF) | 0x40000000);
@@ -639,7 +650,7 @@ final class AppCell extends View implements Audited {
         if (layout == null || hidden) {
             return;
         }
-        int left = sidePaddingPx + dotRoom();
+        int left = sidePaddingPx;
         int top = verticalPaddingPx + iconPx + labelGapPx;
         out.add(new Rect(left + Math.round(layout.getLineLeft(0)), top + layout.getLineTop(0),
                 left + Math.round(layout.getLineRight(0)), top + layout.getLineBottom(0)));
@@ -689,17 +700,23 @@ final class AppCell extends View implements Audited {
         StaticLayout layout = labelLayout();
         if (layout != null) {
             canvas.save();
-            canvas.translate(sidePaddingPx + dotRoom(), iconTop + iconPx + labelGapPx);
+            canvas.translate(sidePaddingPx, iconTop + iconPx + labelGapPx);
             text.setColor(available ? labelColour : dimColour);
-            dot.setColor(available ? dotColour : dimColour);
             layout.draw(canvas);
-            if (isNew) {
-                drawDot(canvas, layout);
-            }
             canvas.restore();
         }
-        // The ✕ over the icon's top-start corner, inside the cell (ANIM-12).
         boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+        if (isNew) {
+            // The new-app dot over the icon's top-end corner (APPS-07).
+            dot.setColor(available ? dotColour : dimColour);
+            float radius = dotPx / 2f;
+            float x = rtl ? iconLeft + badgeInsetPx + radius : iconLeft + iconPx - badgeInsetPx
+                    - radius;
+            float y = iconTop + badgeInsetPx + radius;
+            canvas.drawCircle(x, y, radius + dotRingPx, dotRing);
+            canvas.drawCircle(x, y, radius, dot);
+        }
+        // The ✕ over the icon's top-start corner, inside the cell (ANIM-12).
         badge.draw(canvas, rtl ? iconLeft + iconPx - badgeInsetPx : iconLeft + badgeInsetPx,
                 iconTop + badgeInsetPx, badgeScale);
     }
@@ -783,24 +800,9 @@ final class AppCell extends View implements Audited {
         }
     }
 
-    /** The room kept at each side of a new app's label, so the label and its dot stay centred. */
-    private int dotRoom() {
-        return isNew ? dotPx + dotGapPx : 0;
-    }
-
-    /** The new-app dot, before the label's first letter, mid-height (APPS-07). */
-    private void drawDot(Canvas canvas, StaticLayout layout) {
-        float radius = dotPx / 2f;
-        float x = getLayoutDirection() == LAYOUT_DIRECTION_RTL
-                ? layout.getLineRight(0) + dotGapPx + radius
-                : layout.getLineLeft(0) - dotGapPx - radius;
-        float y = (layout.getLineTop(0) + layout.getLineBottom(0)) / 2f;
-        canvas.drawCircle(x, y, radius, dot);
-    }
-
     /** The label on one line, ellipsised to the cell's width (APPS-16). */
     private StaticLayout labelLayout() {
-        int width = getWidth() - 2 * (sidePaddingPx + dotRoom());
+        int width = getWidth() - 2 * sidePaddingPx;
         if (labelLayout == null && width > 0) {
             String shown = name();
             labelLayout = StaticLayout.Builder.obtain(shown, 0, shown.length(), text, width)

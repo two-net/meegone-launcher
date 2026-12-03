@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use meegone_core_data::fakes::{
-    self, Fakes, WORK_PROFILE, app, app_id, notification, used, work_app,
+    self, Fakes, WORK_PROFILE, app, app_id, in_category, notification, used, work_app,
 };
 use meegone_core_data::storage::format::seal;
 use meegone_core_data::{
@@ -27,11 +27,12 @@ use meegone_core_data::{
 use meegone_core_state::{Access, Health, Theme};
 use meegone_core_ui::tokens;
 use meegone_launcher::{
-    AccessItem, AccessStatus, Age, AppMenuItem, BADGE_ROWS, Bounds, CardContent, CellKey,
-    CheckStatus, DailyImage, DetailsContent, Direction, EventsListMode, EventsMenuFrame, FolderId,
-    GridLayout, HomeView, Launcher, Layout, LiftFrame, MenuItem, NotificationMenuItem, PastAction,
-    PastContent, PinchEvent, PinchKind, PointerEvent, PointerKind, RECENT_ROWS, RecentFrame,
-    RecentMode, RecentWindow, SettingsGroup, SetupStep, Shared, ShellIntent, Surface, UpdateStatus,
+    AccessItem, AccessStatus, Age, AppCategory, AppMenuItem, AppsNotice, BADGE_ROWS, Bounds,
+    CardContent, CellKey, CheckStatus, DailyImage, DetailsContent, Direction, EventsListMode,
+    EventsMenuFrame, FolderId, GridLayout, HomeView, Launcher, Layout, LiftFrame, MenuItem,
+    NotificationMenuItem, PastAction, PastContent, PinchEvent, PinchKind, PointerEvent,
+    PointerKind, RECENT_ROWS, RecentFrame, RecentMode, RecentWindow, SettingsGroup, SetupStep,
+    Shared, ShellIntent, Surface, UpdateStatus,
 };
 
 /// A phone 1080 × 2400 px at 2.75 px per dp.
@@ -1858,8 +1859,8 @@ fn mail_and_settings(fakes: &Fakes) {
 
 const FIXED: [AppMenuItem; 4] = [
     AppMenuItem::AppInfo,
-    AppMenuItem::Uninstall,
     AppMenuItem::Hide,
+    AppMenuItem::Uninstall,
     AppMenuItem::EditApplications,
 ];
 
@@ -1917,15 +1918,15 @@ fn apps11_given_meegone_isnt_the_default_home_app_then_no_shortcuts_appear() {
     finger(&mut launcher, &mut clock, PointerKind::Up, 150.0, 300.0);
     launcher.dispatch(ShellIntent::Back);
 
-    // As the default home app, they follow the fixed items, and one launches.
+    // As the default home app, they come before the fixed items, and one launches (ADR 0047).
     *fakes.system.default_home.lock().unwrap() = true;
     *fakes.apps.shortcuts_allowed.lock().unwrap() = true;
     assert!(long_press_cell(&mut launcher, &mut clock, 0, 150.0, 300.0));
     let items = app_menu(&mut launcher);
-    assert_eq!(items[..4], FIXED);
-    assert_eq!(items[4..], [AppMenuItem::Shortcut(compose.clone())]);
+    assert_eq!(items[1..], FIXED);
+    assert_eq!(items[..1], [AppMenuItem::Shortcut(compose.clone())]);
     finger(&mut launcher, &mut clock, PointerKind::Up, 150.0, 300.0);
-    choose(&mut launcher, 4);
+    choose(&mut launcher, 0);
     assert_eq!(*fakes.apps.shortcuts_launched.lock().unwrap(), [compose]);
     assert_eq!(launcher.frame().apps.menu, None);
 }
@@ -1987,7 +1988,7 @@ fn apps13_uninstall_asks_the_system_and_the_app_leaves_only_when_the_system_remo
 
     long_press_cell(&mut launcher, &mut clock, 0, 150.0, 300.0);
     finger(&mut launcher, &mut clock, PointerKind::Up, 150.0, 300.0);
-    choose(&mut launcher, 1);
+    choose(&mut launcher, 2);
     assert_eq!(
         *fakes.apps.uninstall_requested.lock().unwrap(),
         [app_id("mail")]
@@ -2500,7 +2501,7 @@ fn fold04_a_tap_opens_a_folder_and_back_home_or_a_tap_outside_closes_it() {
 
 #[test]
 fn fold03_a_folders_new_name_survives_a_restart() {
-    // Issue #14: FOLD-03. The host asks for the name in a dialog.
+    // Issue #14: FOLD-03. The user types it in the open folder's title (ADR 0047).
     let fakes = Fakes::after_setup();
     let (mut launcher, _) = games_and_maps(&fakes);
     open_folder(&mut launcher, 0);
@@ -2540,6 +2541,88 @@ fn fold05_apps_move_within_a_folder_and_the_order_is_kept() {
     let mut restarted = Launcher::start(fakes.platform());
     open_folder(&mut restarted, 0);
     assert_eq!(in_folder(&restarted), ["Go", "Chess"]);
+}
+
+#[test]
+fn apps14_sort_a_to_z_then_undo_restores_the_order() {
+    // APPS-14: in edit mode, after the host's confirmation, folders come first, then the apps
+    // A–Z, inside folders too, and it is saved. Undo, on the message that says so, puts the
+    // order back, and that is saved too.
+    let fakes = Fakes::after_setup();
+    *fakes.apps.apps.lock().unwrap() = vec![
+        app("chess", "Chess"),
+        app("clock", "Clock"),
+        app("go", "Go"),
+        app("maps", "Maps"),
+    ];
+    saved_layout(
+        &fakes,
+        "app 0 maps maps.Main\nfolder 1 Games 2 0 go go.Main 0 chess chess.Main\n\
+         app 0 clock clock.Main\n",
+    );
+    let (mut launcher, mut clock) = on_a_phone(&fakes);
+    assert_eq!(grid(&launcher), ["Maps", "Games", "Clock"]);
+
+    // Outside edit mode there is nothing to sort from.
+    launcher.view().apps().sort();
+    assert_eq!(launcher.frame().apps.notices, 0);
+
+    long_press(&mut launcher, &mut clock, 500.0, 1500.0);
+    launcher.dispatch(ShellIntent::ChooseMenuItem(MenuItem::EditApplications));
+    launcher.view().apps().sort();
+    assert_eq!(launcher.frame().apps.notices, 1);
+    assert_eq!(launcher.view().apps().notice(), Some(&AppsNotice::Sorted));
+    assert_eq!(grid(&launcher), ["Games", "Clock", "Maps"]);
+    open_folder(&mut launcher, 0);
+    assert_eq!(in_folder(&launcher), ["Chess", "Go"]);
+    launcher.dispatch(ShellIntent::Back);
+    let sorted = Launcher::start(fakes.platform());
+    assert_eq!(grid(&sorted), ["Games", "Clock", "Maps"]);
+    drop(sorted);
+
+    launcher.view().apps().undo_sort();
+    launcher.frame();
+    assert_eq!(grid(&launcher), ["Maps", "Games", "Clock"]);
+    drop(launcher);
+    let mut restarted = Launcher::start(fakes.platform());
+    assert_eq!(grid(&restarted), ["Maps", "Games", "Clock"]);
+    open_folder(&mut restarted, 1);
+    assert_eq!(in_folder(&restarted), ["Go", "Chess"]);
+}
+
+#[test]
+fn fold07_two_games_make_a_games_folder() {
+    // FOLD-07: the folder is named after its apps' shared category until the user names it.
+    // Only the user's name is saved, so it follows the language and the folder's apps.
+    let fakes = Fakes::after_setup();
+    let game = |package, label| in_category(app(package, label), AppCategory::Game);
+    *fakes.apps.apps.lock().unwrap() = vec![
+        game("chess", "Chess"),
+        game("go", "Go"),
+        app("maps", "Maps"),
+    ];
+    let (mut launcher, mut clock) = on_a_phone(&fakes);
+    long_press(&mut launcher, &mut clock, 500.0, 1500.0);
+    launcher.dispatch(ShellIntent::ChooseMenuItem(MenuItem::EditApplications));
+
+    // A screen reader's "Make folder with Go", on Chess.
+    let revision = launcher.frame().apps.revision;
+    assert!(launcher.view().apps().grouped(revision, 0));
+    launcher.frame();
+    let folder = launcher.view().apps().cells(Surface::Grid).next().unwrap();
+    assert_eq!((folder.label, folder.category), ("", AppCategory::Game));
+
+    // Maps isn't a game: in with them, the folder is "Folder" again.
+    let revision = launcher.frame().apps.revision;
+    assert!(launcher.view().apps().moved(Surface::Grid, revision, 1, 0));
+    let revision = launcher.frame().apps.revision;
+    assert!(launcher.view().apps().grouped(revision, 0));
+    launcher.frame();
+    let folder = launcher.view().apps().cells(Surface::Grid).next().unwrap();
+    assert_eq!(
+        (folder.label, folder.category),
+        ("", AppCategory::Undefined)
+    );
 }
 
 #[test]
@@ -2902,6 +2985,26 @@ fn srch04_back_or_home_close_search_and_restore_the_grid_where_it_was() {
         come_to_rest(&mut launcher, &mut clock);
         assert_eq!(launcher.frame().search.reveal_px, 0);
     }
+}
+
+#[test]
+fn srch04_cancel_closes_search_and_restores_the_grid_where_it_was() {
+    // SRCH-04, ADR 0045: the field's Cancel, as Back does.
+    let fakes = Fakes::after_setup();
+    let (mut launcher, mut clock) = ready_to_search(&fakes);
+    launcher.view().apps().scrolled(Surface::Grid, 300.0);
+    launcher.view().apps().open_search();
+    type_in(&mut launcher, "ma");
+    come_to_rest(&mut launcher, &mut clock);
+
+    launcher.view().apps().search_cancelled();
+
+    let frame = launcher.frame();
+    assert!(!frame.search.open && !frame.search.results_shown);
+    assert_eq!(frame.apps.scroll_px, 300);
+    come_to_rest(&mut launcher, &mut clock);
+    assert_eq!(launcher.frame().search.reveal_px, 0);
+    assert_eq!(launcher.view().apps().query(), None);
 }
 
 #[test]

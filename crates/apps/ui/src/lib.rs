@@ -25,7 +25,10 @@ use std::sync::Arc;
 
 pub use hidden::HiddenAppsSection;
 use meegone_apps_state::{AppMenu, AppsIntent, AppsState, GridItem, previous_places};
-pub use meegone_apps_state::{AppMenuItem, Bounds, CellKey, FolderId, GridLayout, Surface};
+pub use meegone_apps_state::{
+    AppMenuItem, AppsNotice, Bounds, CellKey, FolderId, GridLayout, Surface,
+};
+pub use meegone_core_state::AppCategory;
 use meegone_core_state::{App, AppId, Rect};
 use meegone_core_ui::{Dispatch, Tokens, View};
 
@@ -53,6 +56,9 @@ pub struct AppsFrame {
     pub nothing_found: bool,
     /// A query nothing matches offers a web search: a browser is installed (SRCH-05).
     pub web_search_offered: bool,
+    /// How many brief messages the grid has had, so the host shows [`AppsView::notice`] once
+    /// each time this changes (APPS-14, ADR 0047).
+    pub notices: u32,
 }
 
 /// The cells of the open folder's panel (FOLD-04), or of search's results (SRCH-02), as the host
@@ -83,8 +89,11 @@ pub struct AppMenuFrame {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell<'a> {
     /// The single-line label under the icon (APPS-16), or a folder's name, which is `""` until
-    /// the user names it: then it shows as "Folder" (FOLD-03).
+    /// the user names it: then it shows as its apps' shared `category`, or "Folder" (FOLD-03,
+    /// FOLD-07).
     pub label: &'a str,
+    /// A folder's apps' shared category, or [`AppCategory::Undefined`]; an app's own.
+    pub category: AppCategory,
     /// The app it launches and whose icon it shows, or `None` for a folder.
     pub app: Option<&'a AppId>,
     /// A folder's apps, which it previews (FOLD-02); none for an app.
@@ -141,6 +150,7 @@ impl CellSet {
             .map(|(item, from)| match item {
                 GridItem::App { app, new } => Cell {
                     label: &app.label,
+                    category: item.category(),
                     app: Some(&app.id),
                     apps: &[],
                     available: app.available,
@@ -151,6 +161,7 @@ impl CellSet {
                 },
                 GridItem::Folder { name, apps, .. } => Cell {
                     label: name,
+                    category: item.category(),
                     app: None,
                     apps,
                     available: true,
@@ -177,6 +188,8 @@ impl CellSet {
 
 pub struct AppsView {
     dispatch: Dispatch<AppsIntent>,
+    /// The last brief message, as of the last frame.
+    notice: Option<AppsNotice>,
     grid: CellSet,
     folder: CellSet,
     results: CellSet,
@@ -191,6 +204,7 @@ impl AppsView {
     pub fn new(dispatch: Dispatch<AppsIntent>) -> Self {
         Self {
             dispatch,
+            notice: None,
             grid: CellSet::new(),
             folder: CellSet::new(),
             results: CellSet::new(),
@@ -217,6 +231,9 @@ impl AppsView {
         self.results.take(&state.results);
         if self.query != state.search {
             self.query.clone_from(&state.search);
+        }
+        if self.notice != state.notice {
+            self.notice.clone_from(&state.notice);
         }
         let same_menu = match (&self.menu, &state.menu) {
             (Some(shown), Some(menu)) => Arc::ptr_eq(shown, menu),
@@ -257,7 +274,13 @@ impl AppsView {
             has_query: state.has_query(),
             nothing_found: state.has_query() && state.results.is_empty(),
             web_search_offered: state.web_search_offered,
+            notices: state.notices,
         }
+    }
+
+    /// The last brief message, as of the last [`AppsView::frame`] (ADR 0047).
+    pub fn notice(&self) -> Option<&AppsNotice> {
+        self.notice.as_ref()
     }
 
     /// The query as of the last [`AppsView::frame`], while search is open (SRCH-01).
@@ -388,25 +411,40 @@ impl AppsView {
         self.dispatch.send(AppsIntent::ExitEditMode);
     }
 
+    /// A tap on the grid landed where nothing takes taps: edit mode ends (APPS-12).
+    pub fn empty_tapped(&self) {
+        self.dispatch.send(AppsIntent::EmptyTapped);
+    }
+
     /// A tap outside the open folder closes it (FOLD-04).
     pub fn close_folder(&self) {
         self.dispatch.send(AppsIntent::CloseFolder);
     }
 
-    /// The user tapped the open folder's name, to rename it (FOLD-03).
+    /// The user started typing the open folder's name in its title (FOLD-03).
     pub fn rename_requested(&self, folder: FolderId) {
         self.dispatch.send(AppsIntent::StartRename(folder));
     }
 
-    /// The user named `folder` `name` (FOLD-03).
+    /// The user named `folder` `name`: they were done typing, or it closed (FOLD-03).
     pub fn folder_renamed(&self, folder: FolderId, name: String) {
         self.dispatch
             .send(AppsIntent::RenameFolder { folder, name });
     }
 
-    /// The user left the folder's name as it was.
-    pub fn rename_cancelled(&self) {
-        self.dispatch.send(AppsIntent::CancelRename);
+    /// The user confirmed edit mode's Sort A–Z (APPS-14).
+    pub fn sort(&self) {
+        self.dispatch.send(AppsIntent::SortAToZ);
+    }
+
+    /// Undo, on the message after Sort A–Z (APPS-14).
+    pub fn undo_sort(&self) {
+        self.dispatch.send(AppsIntent::UndoSort);
+    }
+
+    /// The message offering Undo went (APPS-14).
+    pub fn sort_undo_gone(&self) {
+        self.dispatch.send(AppsIntent::ForgetSortUndo);
     }
 
     /// APPS-10: launches `app`, growing its window from `from` (ANIM-08).
@@ -454,6 +492,11 @@ impl AppsView {
     /// no results the web is searched (SRCH-03, SRCH-05).
     pub fn search_submitted(&self, from: Option<Rect>) {
         self.dispatch.send(AppsIntent::SubmitSearch { from });
+    }
+
+    /// Search's Cancel: search closes, and the grid shows again where it was (SRCH-04).
+    pub fn search_cancelled(&self) {
+        self.dispatch.send(AppsIntent::CloseSearch);
     }
 
     /// "Search the web for '…'" (SRCH-05).

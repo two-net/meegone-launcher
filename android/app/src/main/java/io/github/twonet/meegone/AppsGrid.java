@@ -67,7 +67,7 @@ final class AppsGrid extends Scroll {
     static final int SEARCH = 2;
 
     // The fields of one cell in nativeAppsCells, mirrored in cell_fields in src/android.rs.
-    private static final int CELL_FIELDS = 8;
+    private static final int CELL_FIELDS = 9;
     private static final int LABEL = 0;
     private static final int PACKAGE = 1;
     private static final int ACTIVITY = 2;
@@ -76,6 +76,7 @@ final class AppsGrid extends Scroll {
     private static final int FROM = 5; // its place in the cells before, or -1 if it just joined
     private static final int COUNT = 6; // a folder's apps
     private static final int PREVIEW = 7; // a folder's first apps: profile/package/activity lines
+    private static final int CATEGORY = 8; // a folder's apps' shared category, or -1 (FOLD-07)
     // A cell's flags.
     private static final int IS_APP = 1;
     private static final int AVAILABLE = 2;
@@ -335,7 +336,8 @@ final class AppsGrid extends Scroll {
                     (flags & NEW) != 0,
                     (flags & UNINSTALLABLE) != 0,
                     parseInt(fields[at + COUNT], 0),
-                    preview(fields[at + PREVIEW]));
+                    preview(fields[at + PREVIEW]),
+                    parseInt(fields[at + CATEGORY], FolderNames.NONE));
         }
         // The new cells start at full size; the next frame says what is pressed.
         pressed = NONE;

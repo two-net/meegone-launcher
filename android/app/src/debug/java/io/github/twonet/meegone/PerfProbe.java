@@ -57,7 +57,7 @@ final class PerfProbe {
     /** In the app's no-backup folder, which MeeGone's own storage never sees. */
     private static final String SETTINGS = "perf-probe";
     /** The fields of one app in {@code Bridge.launchableApps}. */
-    private static final int APP_FIELDS = 9;
+    private static final int APP_FIELDS = 10;
     private static final int ACTIVITY = 1;
     private static final int LABEL = 2;
     private static final int SORT_KEY = 6;

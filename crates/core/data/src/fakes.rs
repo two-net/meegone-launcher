@@ -17,8 +17,8 @@ use crate::adapters::{
     SystemConfigAdapter, UsageAdapter, WallpaperAdapter,
 };
 use crate::model::{
-    Access, App, AppId, DataError, ImageCrop, ImageJob, NetworkState, Notification, Profile,
-    ProfileId, RecentUse, Rect, Screen, Shortcut, Size, TimeStyle, WallpaperMarker,
+    Access, App, AppCategory, AppId, DataError, ImageCrop, ImageJob, NetworkState, Notification,
+    Profile, ProfileId, RecentUse, Rect, Screen, Shortcut, Size, TimeStyle, WallpaperMarker,
 };
 use crate::problem::Problem;
 use crate::settings::Settings;
@@ -96,7 +96,13 @@ pub fn app(package: &str, label: &str) -> App {
         work: false,
         can_uninstall: true,
         installed_at_ms: 0,
+        category: AppCategory::Undefined,
     }
+}
+
+/// `app` in `category` (FOLD-07).
+pub fn in_category(app: App, category: AppCategory) -> App {
+    App { category, ..app }
 }
 
 /// An available app in the work profile, [`WORK_PROFILE`] (APPS-20).

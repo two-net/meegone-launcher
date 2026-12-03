@@ -5,12 +5,13 @@
 //! (APPS-19); entries that show no cell keep their slots. A drag edits a draft with these step by step; the drop tidies it
 //! and saves it once. Each edit returns `None` when it can't apply, changing nothing.
 
-use std::collections::HashSet;
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 
 use meegone_apps_data::{FolderId, Layout, LayoutEntry};
-use meegone_core_data::{App, AppId};
+use meegone_core_data::{App, AppCategory, AppId};
 
-use crate::reconcile::{follow_order, grid};
+use crate::reconcile::{alphabetical, follow_order, grid};
 use crate::{CellKey, GridItem};
 
 /// `layout` with `key`'s cell shown at place `to` among the cells the grid shows, or as far as
@@ -103,6 +104,48 @@ pub fn arrange_in_folder(layout: &Layout, shown: &[App], app: &AppId, to: usize)
         apps[slot] = id;
     }
     Some(with_entries(layout, entries))
+}
+
+/// APPS-14: `layout` with its folders first, in their order, then its apps in the locale's
+/// alphabetical order (L10N-04), and each folder's apps in that order too. Entries that show no
+/// cell keep their slots, as do apps in a folder that don't show (APPS-19). `None` when it is in
+/// that order already.
+pub fn sort_a_to_z(layout: &Layout, shown: &[App]) -> Option<Layout> {
+    let mut cells = grid(layout, shown);
+    // Stable, so the folders keep their order.
+    cells.sort_by(|a, b| match (a, b) {
+        (GridItem::Folder { .. }, GridItem::Folder { .. }) => Ordering::Equal,
+        (GridItem::Folder { .. }, GridItem::App { .. }) => Ordering::Less,
+        (GridItem::App { .. }, GridItem::Folder { .. }) => Ordering::Greater,
+        (GridItem::App { app: a, .. }, GridItem::App { app: b, .. }) => alphabetical(a, b),
+    });
+    let mut sorted = follow_order(layout, &cells);
+    let showing: HashMap<&AppId, &App> = shown.iter().map(|app| (&app.id, app)).collect();
+    for entry in &mut sorted.entries {
+        let LayoutEntry::Folder { apps, .. } = entry else {
+            continue;
+        };
+        let slots: Vec<usize> = (0..apps.len())
+            .filter(|&slot| showing.contains_key(&apps[slot]))
+            .collect();
+        let mut visible: Vec<&App> = slots.iter().map(|&slot| showing[&apps[slot]]).collect();
+        visible.sort_by(|a, b| alphabetical(a, b));
+        let ids: Vec<AppId> = visible.iter().map(|app| app.id.clone()).collect();
+        for (&slot, id) in slots.iter().zip(ids) {
+            apps[slot] = id;
+        }
+    }
+    (sorted != *layout).then_some(sorted)
+}
+
+/// FOLD-07: the category every one of `apps` has, or [`AppCategory::Undefined`] when they have
+/// none in common.
+pub fn shared_category(apps: &[App]) -> AppCategory {
+    let mut categories = apps.iter().map(|app| app.category);
+    match categories.next() {
+        Some(first) if categories.all(|category| category == first) => first,
+        _ => AppCategory::Undefined,
+    }
 }
 
 /// FOLD-06: a folder left with one app turns back into that app, and an empty folder goes.

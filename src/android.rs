@@ -41,12 +41,12 @@ use meegone_core_data::{
 };
 
 use crate::{
-    AccessItem, Age, AppMenuItem, BADGE_ROWS, Bounds, Cell, CellKey, CheckStatus, DailyImage,
-    Direction, EventsListMode, EventsRow, FOLDER_COLUMNS, Feature, FolderId, GridLayout, HomeFrame,
-    HomeView, Launcher, Layout, MenuItem, NotificationMenuItem, PREVIEW_APPS, PastAction,
-    PinchEvent, PinchKind, PointerEvent, PointerKind, RECENT_ROWS, RecentMode, RowTarget,
-    SavedHome, SettingsGroup, SetupStep, Shared, ShellIntent, ShownCard, Surface, TOAST_HOLD,
-    UNDO_HOLD,
+    AccessItem, Age, AppMenuItem, AppsNotice, BADGE_ROWS, Bounds, Cell, CellKey, CheckStatus,
+    DailyImage, Direction, EventsListMode, EventsRow, FOLDER_COLUMNS, Feature, FolderId,
+    GridLayout, HomeFrame, HomeView, Launcher, Layout, MenuItem, NotificationMenuItem,
+    PREVIEW_APPS, PastAction, PinchEvent, PinchKind, PointerEvent, PointerKind, RECENT_ROWS,
+    RecentMode, RowTarget, SavedHome, SettingsGroup, SetupStep, Shared, ShellIntent, ShownCard,
+    Surface, TOAST_HOLD, UNDO_HOLD,
 };
 
 /// JNI's `jboolean`.
@@ -703,8 +703,14 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeAppM
 ///   (A11Y-05, ADR 0039);
 /// - a name: the shortcut's label, the app's or the folder's to group with, or nothing for the
 ///   others, whose text is in Android's string resources (L10N-01);
-/// - `1` when that app is a work app, so its name says so (A11Y-01), or `0`.
-fn menu_item_fields(item: &AppMenuItem) -> [String; 3] {
+/// - `1` when that app is a work app, so its name says so (A11Y-01), or `0`;
+/// - the folder's apps' shared category in Android's numbers, which names a folder the user
+///   hasn't (FOLD-07), or -1.
+fn menu_item_fields(item: &AppMenuItem) -> [String; 4] {
+    let category = match item {
+        AppMenuItem::MoveInto { category, .. } => category.android(),
+        _ => -1,
+    };
     let (kind, label, work) = match item {
         AppMenuItem::AppInfo => (0, "", false),
         AppMenuItem::Uninstall => (1, "", false),
@@ -724,6 +730,7 @@ fn menu_item_fields(item: &AppMenuItem) -> [String; 3] {
         kind.to_string(),
         label.to_owned(),
         u8::from(work).to_string(),
+        category.to_string(),
     ]
 }
 
@@ -1917,6 +1924,44 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRece
     })
 }
 
+/// `void nativeSearchCancelled()`: search's Cancel closes search (SRCH-04).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeSearchCancelled(
+    env: RawEnv,
+    _views: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.view().apps().search_cancelled();
+        launcher.frame();
+    });
+}
+
+/// `void nativeAppsEmptyTapped()`: in edit mode, a tap on Applications landed where nothing
+/// takes taps. It leaves edit mode, unless a folder, search or a menu is open (APPS-12,
+/// ADR 0047).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeAppsEmptyTapped(
+    env: RawEnv,
+    _views: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.view().apps().empty_tapped();
+        launcher.frame();
+    });
+}
+
 /// `void nativeRecentEmptyTapped()`: in close mode, a tap on Recent landed where nothing takes
 /// taps. It leaves close mode (REC-07).
 ///
@@ -3025,8 +3070,10 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_AppsGrid_nativeAppsC
 /// 6. its place in the cells the grid last read, or -1 if it joined since (ANIM-21);
 /// 7. how many apps a folder holds, or 0;
 /// 8. a folder's first apps, which its icon previews (FOLD-02): each as profile, package and
-///    activity separated by `/`, the apps separated by line breaks.
-fn cell_fields(cell: Cell<'_>) -> [String; 8] {
+///    activity separated by `/`, the apps separated by line breaks;
+/// 9. a folder's apps' shared category, or an app's, in Android's numbers, -1 for none: a folder
+///    the user hasn't named is named after it (FOLD-07).
+fn cell_fields(cell: Cell<'_>) -> [String; 9] {
     let folder = cell.app.is_none();
     let flags = u8::from(cell.app.is_some())
         | u8::from(cell.available) << 1
@@ -3066,6 +3113,7 @@ fn cell_fields(cell: Cell<'_>) -> [String; 8] {
         from.to_string(),
         cell.apps.len().to_string(),
         preview.join("\n"),
+        cell.category.android().to_string(),
     ]
 }
 
@@ -3531,22 +3579,105 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeFold
     });
 }
 
-/// `void nativeRenameCancelled()`: the user left the folder's name as it was (FOLD-03).
+/// `void nativeAppsSort()`: the user confirmed edit mode's Sort A–Z (APPS-14).
 ///
 /// # Safety
 ///
 /// Called only by the JVM, with the arguments of that native method.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRenameCancelled(
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeAppsSort(
     env: RawEnv,
     _views: JObject,
 ) {
     // SAFETY: the JVM passes this thread's environment.
     let env = unsafe { Env::from_raw(env) };
     with_launcher(env, |launcher| {
-        launcher.view().apps().rename_cancelled();
+        launcher.view().apps().sort();
         launcher.frame();
     });
+}
+
+/// `void nativeAppsUndoSort()`: Undo, on the message after Sort A–Z (APPS-14).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeAppsUndoSort(
+    env: RawEnv,
+    _views: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.view().apps().undo_sort();
+        launcher.frame();
+    });
+}
+
+/// `void nativeAppsSortUndoGone()`: the message offering Undo went, so the sort stays
+/// (APPS-14).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeAppsSortUndoGone(
+    env: RawEnv,
+    _views: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.view().apps().sort_undo_gone();
+        launcher.frame();
+    });
+}
+
+/// `String[] nativeAppsNotice()`: Applications' last brief message as of the last frame, in the
+/// fields of [`notice_fields`], or empty for none (ADR 0047).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeAppsNotice(
+    env: RawEnv,
+    _views: JObject,
+) -> JObject {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    let mut notice = std::ptr::null_mut();
+    guarded(env, || {
+        LAUNCHER.with_borrow(|launcher| {
+            let launcher = launcher.as_ref().ok_or("MeeGone hasn't started")?;
+            let fields = launcher
+                .view()
+                .apps()
+                .notice()
+                .map(notice_fields)
+                .unwrap_or_default();
+            let array = env
+                .new_string_array(fields.iter().map(String::as_str))
+                .map_err(|error| format!("Couldn't pass the message: {error}"))?;
+            notice = array.into_raw();
+            Ok(())
+        })
+    });
+    notice
+}
+
+/// The fields of Applications' brief message in `nativeAppsNotice`, mirrored in
+/// `HomeViews.java`: its kind, 0 sorted A–Z with Undo (APPS-14), 1 in A–Z order already, 2 an
+/// app moved to the grid's end (ADR 0047); then the app's label for the last, or nothing. The
+/// words are in Android's string resources (L10N-01).
+fn notice_fields(notice: &AppsNotice) -> Vec<String> {
+    let (kind, label) = match notice {
+        AppsNotice::Sorted => (0, ""),
+        AppsNotice::AlreadySorted => (1, ""),
+        AppsNotice::MovedToEnd { label } => (2, label.as_str()),
+    };
+    vec![kind.to_string(), label.to_owned()]
 }
 
 /// `void nativeOpenSearch()`: a screen reader's "Search apps" opens search without a pull
@@ -3796,7 +3927,7 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRead
 }
 
 /// How many slots the frame has.
-const FRAME_SLOTS: usize = 182;
+const FRAME_SLOTS: usize = 183;
 /// The first of the slots ADR 0045 adds: its colours, the indicator's bars and what comes and
 /// goes over the home views.
 const PALETTE_SLOTS: usize = 157;
@@ -3937,6 +4068,7 @@ const CLOSE_SLOTS: usize = 104;
 /// | 178–179 | The menu's and the dialog card's scale, in ten-thousandths (ANIM-25, ANIM-27) |
 /// | 180 | How far below its place a pill or a brief message starts and ends, in hundredths of a dp (ANIM-28, ANIM-29) |
 /// | 181 | In how many ms an age shown in Events or Recent says something else, when the host calls `nativeTick`; -1 while none shows (ADR 0046) |
+/// | 182 | How many brief messages Applications has had: when it changes, the host reads `nativeAppsNotice` and shows it (APPS-14, ADR 0047) |
 fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
     let [events, applications, recent] = frame.pages;
     let menu_items = frame.menu.map_or(0, |menu| {
@@ -4213,6 +4345,8 @@ fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
         frame
             .tick_in_ms
             .map_or(-1, |ms| i32::try_from(ms).unwrap_or(i32::MAX)),
+        // Unsigned in Rust; the host only compares it.
+        frame.apps.notices as i32,
     ];
     slots[PALETTE_SLOTS..PALETTE_SLOTS + added.len()].copy_from_slice(&added);
     slots
