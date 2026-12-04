@@ -233,6 +233,9 @@ pub struct EventsState {
     /// A notification's or a group's long-press menu, while it is open (EVT-08).
     pub menu: Option<NotificationMenu>,
     pub problem: Option<Problem>,
+    /// The time each row's age is counted at, in ms since the epoch: when the notifications
+    /// were last read, or the clock last ticked (EVT-04, ADR 0046).
+    pub now_ms: u64,
 }
 
 impl EventsState {
@@ -274,6 +277,19 @@ impl EventsState {
     pub fn group(&self, id: &GroupId) -> Option<&NotificationGroup> {
         self.groups.iter().find(|group| group.is(id))
     }
+
+    /// The one notification `row` stands for, whose actions it offers, if it shows (EVT-14): a
+    /// notification of the expanded group, or a group of one's. A group of several offers none,
+    /// as its row stands for all of them.
+    pub fn acting_on(&self, row: &RowTarget) -> Option<&Notification> {
+        let group = self.group(&row.group)?;
+        match &row.notification {
+            Some(key) if self.expanded.as_ref() == Some(&row.group) => group.notification(key),
+            Some(_) => None,
+            None if group.count() == 1 => Some(group.latest()),
+            None => None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -312,6 +328,18 @@ pub enum EventsIntent {
     /// The user tapped Clear: every clearable notification shown goes (EVT-07). Ongoing ones
     /// were never shown, so they stay (EVT-05, AC-12).
     Clear,
+    /// The clock moved on: each row's age is counted again, without reading the notifications
+    /// (EVT-04, ADR 0046).
+    Tick,
+    /// The user tapped one of a row's action pills, which is at `from` on the screen (EVT-14,
+    /// ADR 0046). Only a row that stands for one notification offers them: a notification's
+    /// row below the expanded group, or the row of a group of one. The action runs as its app
+    /// gave it; the notification stays until its app or the system removes it.
+    Act {
+        row: RowTarget,
+        action: usize,
+        from: Option<Rect>,
+    },
 }
 
 pub struct EventsHolder {
@@ -377,6 +405,7 @@ impl EventsHolder {
 
     /// Without access there is nothing to read, but the header stays (EVT-03).
     fn refresh_notifications(&mut self) {
+        self.state.now_ms = self.system.now_ms();
         let access = self.notifications.access();
         self.state.access = access;
         if access == Access::Missing {
@@ -491,6 +520,23 @@ impl EventsHolder {
             .map(|error| error.problem());
     }
 
+    /// EVT-14: an action of a row that no longer shows, or that it doesn't offer, does nothing.
+    fn act(&mut self, row: &RowTarget, action: usize, from: Option<Rect>) {
+        self.state.problem = None;
+        let Some(notification) = self.state.acting_on(row) else {
+            return;
+        };
+        if action >= notification.actions.len() {
+            return;
+        }
+        let key = notification.key.clone();
+        self.state.problem = self
+            .notifications
+            .perform_action(&key, action, from)
+            .err()
+            .map(|error| error.problem());
+    }
+
     /// EVT-08: a row that no longer shows has no menu.
     fn open_menu(&mut self, target: RowTarget) {
         if let Some(items) = menu_items(&self.state, &target) {
@@ -562,6 +608,8 @@ impl StateHolder for EventsHolder {
             EventsIntent::CloseMenu => self.state.menu = None,
             EventsIntent::ChooseMenuItem(item) => self.choose(item),
             EventsIntent::Clear => self.clear(),
+            EventsIntent::Tick => self.state.now_ms = self.system.now_ms(),
+            EventsIntent::Act { row, action, from } => self.act(&row, action, from),
         }
     }
 
@@ -1848,6 +1896,85 @@ mod tests {
         assert_eq!(
             holder.state().problem,
             Some(Problem::NotificationsDismissUnavailable)
+        );
+    }
+
+    /// Mail with two notifications offering actions and chat with one, read.
+    fn with_actions_shown(fakes: &Fakes) -> EventsHolder {
+        showing(
+            fakes,
+            vec![
+                fakes::with_actions(notification("m1", "mail", 10, false), &["Archive", "Reply"]),
+                fakes::with_actions(notification("m2", "mail", 20, false), &["Archive"]),
+                fakes::with_actions(notification("c1", "chat", 25, false), &["Mark as read"]),
+            ],
+        );
+        let mut holder = holder(fakes);
+        holder.handle(EventsIntent::Refresh);
+        holder
+    }
+
+    fn act(holder: &mut EventsHolder, row: RowTarget, action: usize) {
+        let from = Some(Rect {
+            left: 40,
+            top: 500,
+            right: 200,
+            bottom: 548,
+        });
+        holder.handle(EventsIntent::Act { row, action, from });
+    }
+
+    fn acted(fakes: &Fakes) -> Vec<(String, usize)> {
+        fakes.notifications.acted.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn a_group_of_ones_row_performs_its_notifications_action_and_keeps_it() {
+        // EVT-14, ANIM-08, ADR 0046: the app decides whether the notification goes.
+        let fakes = Fakes::default();
+        let mut holder = with_actions_shown(&fakes);
+
+        act(&mut holder, group_row("chat"), 0);
+
+        assert_eq!(acted(&fakes), [("c1".to_owned(), 0)]);
+        assert!(fakes.notifications.acted_from.lock().unwrap()[0].is_some());
+        assert!(dismissed(&fakes).is_empty());
+        assert!(opened(&fakes).is_empty());
+        assert_eq!(holder.state().problem, None);
+    }
+
+    #[test]
+    fn only_a_row_that_stands_for_one_shown_notification_acts() {
+        // EVT-14: a group of several stands for all of them; a collapsed group's notification
+        // doesn't show; an action it doesn't offer, or a row that went, does nothing.
+        let fakes = Fakes::default();
+        let mut holder = with_actions_shown(&fakes);
+
+        act(&mut holder, group_row("mail"), 0);
+        act(&mut holder, notification_row("mail", "m1"), 0);
+        act(&mut holder, group_row("chat"), 1);
+        act(&mut holder, group_row("maps"), 0);
+        assert!(acted(&fakes).is_empty());
+
+        tap(&mut holder, group_row("mail"));
+        act(&mut holder, notification_row("mail", "m1"), 1);
+        act(&mut holder, notification_row("mail", "m2"), 1);
+        assert_eq!(acted(&fakes), [("m1".to_owned(), 1)]);
+    }
+
+    #[test]
+    fn an_action_that_couldnt_run_becomes_the_problem() {
+        // EVT-14: the app withdrew it.
+        let fakes = Fakes::default();
+        let mut holder = with_actions_shown(&fakes);
+        *fakes.notifications.action_error.lock().unwrap() =
+            Some(DataError::Failed(Problem::NotificationActionUnavailable));
+
+        act(&mut holder, group_row("chat"), 0);
+
+        assert_eq!(
+            holder.state().problem,
+            Some(Problem::NotificationActionUnavailable)
         );
     }
 

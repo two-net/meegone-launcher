@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- A pill's size, kept on it for colouring it again (Pills.java). -->
+    <item name="pill_size" type="id" />
     <!-- The home views' screen-reader actions (A11Y-05). -->
     <item name="action_next_view" type="id" />
     <item name="action_previous_view" type="id" />
@@ -17,6 +19,9 @@
     <item name="action_move_earlier" type="id" />
     <item name="action_move_later" type="id" />
     <item name="action_move_last" type="id" />
+    <!-- A notification's own actions on its Events row, by place (EVT-14, A11Y-05). -->
+    <item name="action_notification_first" type="id" />
+    <item name="action_notification_second" type="id" />
     <!-- Folders' screen-reader actions in edit mode (A11Y-05). -->
     <item name="action_group" type="id" />
     <item name="action_move_out" type="id" />

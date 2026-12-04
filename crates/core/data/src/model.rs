@@ -49,6 +49,62 @@ impl Rgb {
     }
 }
 
+/// What the system says an app is for (FOLD-07): the category its manifest declares, or a game
+/// for an app that flags itself one the older way. A folder whose apps share one is named after
+/// it until the user names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AppCategory {
+    /// None declared, or one MeeGone doesn't know.
+    #[default]
+    Undefined,
+    Game,
+    Audio,
+    Video,
+    Image,
+    Social,
+    News,
+    Maps,
+    Productivity,
+    Accessibility,
+}
+
+impl AppCategory {
+    /// The category Android's `ApplicationInfo.category` names, from `CATEGORY_GAME`, 0, to
+    /// `CATEGORY_ACCESSIBILITY`, 8. Any other value, `CATEGORY_UNDEFINED` (-1) among them, is
+    /// [`AppCategory::Undefined`].
+    pub fn from_android(category: i32) -> Self {
+        match category {
+            0 => Self::Game,
+            1 => Self::Audio,
+            2 => Self::Video,
+            3 => Self::Image,
+            4 => Self::Social,
+            5 => Self::News,
+            6 => Self::Maps,
+            7 => Self::Productivity,
+            8 => Self::Accessibility,
+            _ => Self::Undefined,
+        }
+    }
+
+    /// Android's number for it, as [`AppCategory::from_android`] reads it: -1 for
+    /// [`AppCategory::Undefined`].
+    pub fn android(self) -> i32 {
+        match self {
+            Self::Undefined => -1,
+            Self::Game => 0,
+            Self::Audio => 1,
+            Self::Video => 2,
+            Self::Image => 3,
+            Self::Social => 4,
+            Self::News => 5,
+            Self::Maps => 6,
+            Self::Productivity => 7,
+            Self::Accessibility => 8,
+        }
+    }
+}
+
 /// One launchable app. Rebuilt from the system at every start and kept in memory only
 /// (SRS 7.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +131,8 @@ pub struct App {
     /// When the app was first installed, in milliseconds since the Unix epoch. Apps that are new
     /// to the grid join its end in this order (APPS-06).
     pub installed_at_ms: u64,
+    /// What it is for, which names a folder of such apps (FOLD-07).
+    pub category: AppCategory,
 }
 
 /// One of an app's shortcuts, offered in its long-press menu (APPS-11).
@@ -116,7 +174,14 @@ pub struct Notification {
     pub summary: bool,
     /// Meant to disappear when opened: MeeGone removes it after opening it (EVT-06).
     pub auto_cancel: bool,
+    /// The titles of the actions Events offers under it, such as Reply or Mark as read, in the
+    /// app's order: at most [`NOTIFICATION_ACTIONS`], and only those that need no typed reply
+    /// (EVT-14, ADR 0046). Memory only, like its title and text (EVT-13).
+    pub actions: Vec<String>,
 }
+
+/// The most actions Events offers under a notification (EVT-14).
+pub const NOTIFICATION_ACTIONS: usize = 2;
 
 impl fmt::Debug for Notification {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -132,6 +197,7 @@ impl fmt::Debug for Notification {
             .field("ongoing", &self.ongoing)
             .field("summary", &self.summary)
             .field("auto_cancel", &self.auto_cancel)
+            .field("actions", &self.actions.len())
             .finish()
     }
 }
@@ -322,6 +388,7 @@ mod tests {
             ongoing: false,
             summary: false,
             auto_cancel: true,
+            actions: vec!["Reply to Anna".into()],
         };
 
         let printed = format!("{notification:?}");

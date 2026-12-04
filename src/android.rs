@@ -41,11 +41,12 @@ use meegone_core_data::{
 };
 
 use crate::{
-    AccessItem, Age, AppMenuItem, BADGE_ROWS, Bounds, Cell, CellKey, CheckStatus, DailyImage,
-    Direction, EventsListMode, EventsRow, FOLDER_COLUMNS, Feature, FolderId, GridLayout, HomeFrame,
-    HomeView, Launcher, Layout, MenuItem, NotificationMenuItem, PREVIEW_APPS, PastAction,
-    PinchEvent, PinchKind, PointerEvent, PointerKind, RECENT_ROWS, RecentMode, RowTarget,
-    SavedHome, SettingsGroup, SetupStep, Shared, ShellIntent, ShownCard, Surface,
+    AccessItem, Age, AppMenuItem, AppsNotice, BADGE_ROWS, Bounds, Cell, CellKey, CheckStatus,
+    DailyImage, Direction, EventsListMode, EventsRow, FOLDER_COLUMNS, Feature, FolderId,
+    GridLayout, HomeFrame, HomeView, Launcher, Layout, MenuItem, NotificationMenuItem,
+    PREVIEW_APPS, PastAction, PinchEvent, PinchKind, PointerEvent, PointerKind, RECENT_ROWS,
+    RecentMode, RowTarget, SavedHome, SettingsGroup, SetupStep, Shared, ShellIntent, ShownCard,
+    Surface, TOAST_HOLD, UNDO_HOLD,
 };
 
 /// JNI's `jboolean`.
@@ -702,8 +703,14 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeAppM
 ///   (A11Y-05, ADR 0039);
 /// - a name: the shortcut's label, the app's or the folder's to group with, or nothing for the
 ///   others, whose text is in Android's string resources (L10N-01);
-/// - `1` when that app is a work app, so its name says so (A11Y-01), or `0`.
-fn menu_item_fields(item: &AppMenuItem) -> [String; 3] {
+/// - `1` when that app is a work app, so its name says so (A11Y-01), or `0`;
+/// - the folder's apps' shared category in Android's numbers, which names a folder the user
+///   hasn't (FOLD-07), or -1.
+fn menu_item_fields(item: &AppMenuItem) -> [String; 4] {
+    let category = match item {
+        AppMenuItem::MoveInto { category, .. } => category.android(),
+        _ => -1,
+    };
     let (kind, label, work) = match item {
         AppMenuItem::AppInfo => (0, "", false),
         AppMenuItem::Uninstall => (1, "", false),
@@ -723,6 +730,7 @@ fn menu_item_fields(item: &AppMenuItem) -> [String; 3] {
         kind.to_string(),
         label.to_owned(),
         u8::from(work).to_string(),
+        category.to_string(),
     ]
 }
 
@@ -983,9 +991,17 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeEven
 /// 7. the marker's colour, as opaque ARGB in decimal (EVT-09);
 /// 8. how many notifications its group holds, or 1 for a notification's row;
 /// 9. and 10. what it says: a group's newest notification's title and text, empty while the
-///    group is expanded, or the notification's own.
-fn events_row_fields(row: &EventsRow) -> [String; 10] {
+///    group is expanded, or the notification's own;
+/// 11. and 12. how long ago its newest notification, or the notification, was posted, as
+///     [`age_fields`] (EVT-04);
+/// 13. the app's name's colour on the card, as opaque ARGB in decimal (A11Y-03, ADR 0045);
+/// 14. the count's colour on the marker, the same way;
+/// 15. and 16. the titles of the actions it offers, first and second, each empty when there is
+///     none (EVT-14, ADR 0046).
+fn events_row_fields(row: &EventsRow) -> [String; 16] {
     let flags = u8::from(row.work) | u8::from(row.notification) << 1 | u8::from(row.expanded) << 2;
+    let (unit, count) = age_fields(row.age);
+    let action = |at: usize| row.actions.get(at).cloned().unwrap_or_default();
     [
         row.from
             .and_then(|at| i32::try_from(at).ok())
@@ -1000,7 +1016,24 @@ fn events_row_fields(row: &EventsRow) -> [String; 10] {
         row.count.to_string(),
         row.title.clone(),
         row.text.clone(),
+        unit.to_string(),
+        count.to_string(),
+        argb(row.label_colour).to_string(),
+        argb(row.count_ink).to_string(),
+        action(0),
+        action(1),
     ]
+}
+
+/// How long ago, as the host's `Ages` reads it: the unit, 0 just now, 1 minutes, 2 hours or 3
+/// days, and how many of it (REC-04, EVT-04).
+fn age_fields(age: Age) -> (u8, u64) {
+    match age {
+        Age::JustNow => (0, 0),
+        Age::Minutes(count) => (1, u64::from(count)),
+        Age::Hours(count) => (2, u64::from(count)),
+        Age::Days(count) => (3, u64::from(count)),
+    }
 }
 
 /// What row `index` of Events' rows at `revision` stands for, if they are still the rows the
@@ -1099,6 +1132,48 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeEven
             .view()
             .events()
             .row_tapped(revision as u32, index, from)
+    })
+}
+
+/// `String nativeEventsActionTapped(int revision, int index, int action, int left, int top, int
+/// right, int bottom)`: the pill of action `action` under row `index` of Events' rows at
+/// `revision` was tapped, and is at that rect on the screen (EVT-14). The action runs as its app
+/// gave it, any window it opens growing from the pill (ANIM-08). Returns `null`, or a short
+/// message to show when it couldn't run. Rows that changed since the host drew them do nothing.
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // The JNI calling convention.
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeEventsActionTapped(
+    env: RawEnv,
+    _views: JObject,
+    revision: i32,
+    index: i32,
+    action: i32,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+) -> JObject {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    let from = Rect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    with_events_message(env, |launcher| {
+        let (Ok(index), Ok(action)) = (usize::try_from(index), usize::try_from(action)) else {
+            return false;
+        };
+        // The revision travels as Java's `int`.
+        launcher
+            .view()
+            .events()
+            .action_tapped(revision as u32, index, action, from)
     })
 }
 
@@ -1269,12 +1344,7 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRece
 ///    host had that no card keeps has gone, and shrinks away where it was (ANIM-18).
 fn recent_card_fields(card: &ShownCard) -> [String; 9] {
     let flags = u8::from(card.work) | u8::from(!card.available) << 1;
-    let (unit, count) = match card.age {
-        Age::JustNow => (0, 0),
-        Age::Minutes(count) => (1, count),
-        Age::Hours(count) => (2, count),
-        Age::Days(count) => (3, count),
-    };
+    let (unit, count) = age_fields(card.age);
     [
         card.label.clone(),
         flags.to_string(),
@@ -1575,7 +1645,7 @@ fn access_item_of(code: i32) -> Option<AccessItem> {
     }
 }
 
-/// A step of first-run setup as the frame's slot 150 gives it, mirrored in `SetupScreens.java`
+/// A step of first-run setup as the frame's slot 150 gives it, mirrored in `SetupTrack.java`
 /// (ONB-01).
 fn setup_step_code(step: SetupStep) -> i32 {
     match step {
@@ -1830,6 +1900,30 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRese
     shown
 }
 
+/// `void nativeRunSetupAgain()`: Settings → About → "Run setup again" (ADR 0047). Everything
+/// closes and setup covers the home views from Welcome. Does nothing unless the frame offers it.
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRunSetupAgain(
+    env: RawEnv,
+    _views: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        if !launcher.shell().setup_again_offered() {
+            return;
+        }
+        contained(launcher, Feature::Settings, || {
+            launcher.view().settings().run_setup_again();
+        });
+        launcher.frame();
+    });
+}
+
 /// `String nativeRecentDensity(int rows)`: a screen reader chose bigger cards, 2, or more cards,
 /// 3, without a pinch (A11Y-05). The choice is saved, and the cards reflow (ANIM-17). Returns
 /// `null`, or a short message to show when it couldn't be saved. Does nothing unless the cards
@@ -1914,6 +2008,44 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRece
         launcher.view().recent().clear_all_tapped();
         true
     })
+}
+
+/// `void nativeSearchCancelled()`: search's Cancel closes search (SRCH-04).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeSearchCancelled(
+    env: RawEnv,
+    _views: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.view().apps().search_cancelled();
+        launcher.frame();
+    });
+}
+
+/// `void nativeAppsEmptyTapped()`: in edit mode, a tap on Applications landed where nothing
+/// takes taps. It leaves edit mode, unless a folder, search or a menu is open (APPS-12,
+/// ADR 0047).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeAppsEmptyTapped(
+    env: RawEnv,
+    _views: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.view().apps().empty_tapped();
+        launcher.frame();
+    });
 }
 
 /// `void nativeRecentEmptyTapped()`: in close mode, a tap on Recent landed where nothing takes
@@ -2052,6 +2184,82 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeImag
     with_image_message(env, |launcher| {
         launcher.view().image_card().tapped(revision as u32)
     })
+}
+
+/// `void nativeTick()`: the time slot 181 gave has come: the ages shown are counted again
+/// (EVT-04, REC-04, ADR 0046).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeTick(
+    env: RawEnv,
+    _views: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.dispatch(ShellIntent::Tick);
+        launcher.frame();
+    });
+}
+
+/// `void nativeDialogShown(boolean shown)`: the host shows one of its dialogs, or it went, so
+/// its card and scrim come in or leave (ANIM-27, ADR 0045).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeDialogShown(
+    env: RawEnv,
+    _views: JObject,
+    shown: JBoolean,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.dispatch(ShellIntent::DialogShown(shown != 0));
+        launcher.frame();
+    });
+}
+
+/// `void nativeToastShown(boolean shown)`: the host shows a brief message, or its time is up,
+/// so it rises in or sinks away (ANIM-28, ADR 0045).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeToastShown(
+    env: RawEnv,
+    _views: JObject,
+    shown: JBoolean,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.dispatch(ShellIntent::ToastShown(shown != 0));
+        launcher.frame();
+    });
+}
+
+/// `long nativeHold(boolean undo)`: how long a brief message stays at least, in ms, or one that
+/// offers Undo; the host lengthens it to what the accessibility settings ask (ANIM-28,
+/// APPS-14).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeHold(
+    _env: RawEnv,
+    _views: JObject,
+    undo: JBoolean,
+) -> i64 {
+    let hold = if undo != 0 { UNDO_HOLD } else { TOAST_HOLD };
+    i64::try_from(hold.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// `void nativeNewImageShown()`: the host decoded the image-of-the-day card's new thumbnail and
@@ -2564,11 +2772,12 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeSetu
 }
 
 /// `String[] nativeSetupImage()`: what setup's lock-screen image step shows besides its switch
-/// and Region, as of the last frame (ONB-01), mirrored in `SetupScreens.java`:
+/// and Region, as of the last frame (ONB-01), mirrored in `SetupTrack.java`:
 /// 1. today's title, or empty before it is read or while offline;
 /// 2. its attribution, as the source gives it (LEGAL-03);
 /// 3. "1" while it has a preview, read with `nativeSetupImagePreview`;
-/// 4. "1" while today's image is being read.
+/// 4. "1" while today's image is being read;
+/// 5. the time over the preview, as on a lock screen, which moves on each minute (ADR 0045).
 ///
 /// Empty unless the frame's slot 153 says the step shows.
 ///
@@ -2596,6 +2805,7 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeSetu
                     today.map_or("", |today| today.attribution.as_str()),
                     flag(today.is_some_and(|today| today.preview.is_some())),
                     flag(content.loading),
+                    content.clock.as_str(),
                 ]
             });
             let array = env
@@ -2948,8 +3158,10 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_AppsGrid_nativeAppsC
 /// 6. its place in the cells the grid last read, or -1 if it joined since (ANIM-21);
 /// 7. how many apps a folder holds, or 0;
 /// 8. a folder's first apps, which its icon previews (FOLD-02): each as profile, package and
-///    activity separated by `/`, the apps separated by line breaks.
-fn cell_fields(cell: Cell<'_>) -> [String; 8] {
+///    activity separated by `/`, the apps separated by line breaks;
+/// 9. a folder's apps' shared category, or an app's, in Android's numbers, -1 for none: a folder
+///    the user hasn't named is named after it (FOLD-07).
+fn cell_fields(cell: Cell<'_>) -> [String; 9] {
     let folder = cell.app.is_none();
     let flags = u8::from(cell.app.is_some())
         | u8::from(cell.available) << 1
@@ -2989,6 +3201,7 @@ fn cell_fields(cell: Cell<'_>) -> [String; 8] {
         from.to_string(),
         cell.apps.len().to_string(),
         preview.join("\n"),
+        cell.category.android().to_string(),
     ]
 }
 
@@ -3454,22 +3667,105 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeFold
     });
 }
 
-/// `void nativeRenameCancelled()`: the user left the folder's name as it was (FOLD-03).
+/// `void nativeAppsSort()`: the user confirmed edit mode's Sort A–Z (APPS-14).
 ///
 /// # Safety
 ///
 /// Called only by the JVM, with the arguments of that native method.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRenameCancelled(
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeAppsSort(
     env: RawEnv,
     _views: JObject,
 ) {
     // SAFETY: the JVM passes this thread's environment.
     let env = unsafe { Env::from_raw(env) };
     with_launcher(env, |launcher| {
-        launcher.view().apps().rename_cancelled();
+        launcher.view().apps().sort();
         launcher.frame();
     });
+}
+
+/// `void nativeAppsUndoSort()`: Undo, on the message after Sort A–Z (APPS-14).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeAppsUndoSort(
+    env: RawEnv,
+    _views: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.view().apps().undo_sort();
+        launcher.frame();
+    });
+}
+
+/// `void nativeAppsSortUndoGone()`: the message offering Undo went, so the sort stays
+/// (APPS-14).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeAppsSortUndoGone(
+    env: RawEnv,
+    _views: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.view().apps().sort_undo_gone();
+        launcher.frame();
+    });
+}
+
+/// `String[] nativeAppsNotice()`: Applications' last brief message as of the last frame, in the
+/// fields of [`notice_fields`], or empty for none (ADR 0047).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeAppsNotice(
+    env: RawEnv,
+    _views: JObject,
+) -> JObject {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    let mut notice = std::ptr::null_mut();
+    guarded(env, || {
+        LAUNCHER.with_borrow(|launcher| {
+            let launcher = launcher.as_ref().ok_or("MeeGone hasn't started")?;
+            let fields = launcher
+                .view()
+                .apps()
+                .notice()
+                .map(notice_fields)
+                .unwrap_or_default();
+            let array = env
+                .new_string_array(fields.iter().map(String::as_str))
+                .map_err(|error| format!("Couldn't pass the message: {error}"))?;
+            notice = array.into_raw();
+            Ok(())
+        })
+    });
+    notice
+}
+
+/// The fields of Applications' brief message in `nativeAppsNotice`, mirrored in
+/// `HomeViews.java`: its kind, 0 sorted A–Z with Undo (APPS-14), 1 in A–Z order already, 2 an
+/// app moved to the grid's end (ADR 0047); then the app's label for the last, or nothing. The
+/// words are in Android's string resources (L10N-01).
+fn notice_fields(notice: &AppsNotice) -> Vec<String> {
+    let (kind, label) = match notice {
+        AppsNotice::Sorted => (0, ""),
+        AppsNotice::AlreadySorted => (1, ""),
+        AppsNotice::MovedToEnd { label } => (2, label.as_str()),
+    };
+    vec![kind.to_string(), label.to_owned()]
 }
 
 /// `void nativeOpenSearch()`: a screen reader's "Search apps" opens search without a pull
@@ -3719,7 +4015,10 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRead
 }
 
 /// How many slots the frame has.
-const FRAME_SLOTS: usize = 157;
+const FRAME_SLOTS: usize = 193;
+/// The first of the slots ADR 0045 adds: its colours, the indicator's bars and what comes and
+/// goes over the home views.
+const PALETTE_SLOTS: usize = 157;
 /// The first of Recent's close-mode slots.
 const CLOSE_SLOTS: usize = 104;
 
@@ -3845,9 +4144,27 @@ const CLOSE_SLOTS: usize = 104;
 /// | 151 | The accesses setup's "Not now" put off, as bits: 1 notification access, 2 usage access. Whether each is granted is in slots 145 and 146, and the item showing instructions in slot 147 (ONB-02) |
 /// | 152 | The switch of setup's lock-screen image step: 1 on, 0 off, 2 unavailable, with its reason from `nativeImageUnavailableReason`, or -1 while the step doesn't show or the lock-screen image isn't working, so the step offers Continue alone (WALL-02, WALL-13, ARCH-09) |
 /// | 153 | The revision of what setup's lock-screen image step shows: when it changes, it is read again with `nativeSetupImage`; -1 under slot 152's -1 (ONB-01) |
-/// | 154 | 1 while the banner that offers to make MeeGone the default home app shows over the home views (ONB-04); otherwise 0 |
+/// | 154 | 1 while the banner that offers to make MeeGone the default home app is drawn over the home views: it shows (ONB-04), or is still sliding away (ANIM-30); otherwise 0 |
 /// | 155 | The features that have stopped working, which the host draws no more, as bits at their `Feature` index: 1 Applications, 2 Events, 4 Recent, 8 the lock-screen image, 16 Settings (ARCH-09, ADR 0043) |
 /// | 156 | Where a card says a feature stopped working, with Restart MeeGone, as bits: 1 Applications, at the bottom of the home views; 2 Events' page; 4 Recent's page; 8 the lock-screen image in Events, where its card was; 16 the lock-screen image in Settings; 32 Settings' own groups (ARCH-09, ADR 0043) |
+/// | 157–161 | ARGB colours ADR 0045 adds to SRS 5.3's: the second surface, text on the accent, danger, the ✕ on danger, and a switch's track when off |
+/// | 162 | ARGB with its alpha: the shadow under what floats over the page (ADR 0045) |
+/// | 163 | ARGB with its alpha: the ring around an icon on its Recent card (REC-04) |
+/// | 164–166 | The opacity of Events', Applications' and Recent's bar of the view indicator, 0 to 255: the nearer the view, the brighter (HOME-09) |
+/// | 167–176 | How far each thing that comes and goes over the home views has come in, in ten-thousandths, a little past 10 000 where it overshoots: the menu, Settings, the image details, the past week, a dialog's card and its scrim, a brief message, edit mode's pills, close mode's pills and the home-app banner (ANIM-25 to ANIM-30, ADR 0045) |
+/// | 177 | Which of slots 167–176 show or are coming, rather than leaving, as bits from 1 for the menu: what is leaving takes no touches (ANIM-03) |
+/// | 178–179 | The menu's and the dialog card's scale, in ten-thousandths (ANIM-25, ANIM-27) |
+/// | 180 | How far below its place a pill or a brief message starts and ends, in hundredths of a dp (ANIM-28, ANIM-29) |
+/// | 181 | In how many ms an age shown in Events or Recent says something else, when the host calls `nativeTick`; -1 while none shows (ADR 0046) |
+/// | 182 | How many brief messages Applications has had: when it changes, the host reads `nativeAppsNotice` and shows it (APPS-14, ADR 0047) |
+/// | 183 | 1 when the last removal from Recent was Clear all, so its message says Recent was cleared and no app was stopped (REC-01, REC-08) |
+/// | 184 | 1 while Settings → About offers Run setup again (ADR 0047) |
+/// | 185 | The steps on setup's path, one bit each by `SetupStep::index`, or 0 while it doesn't show (ADR 0045) |
+/// | 186 | Where setup's track of steps is drawn, in thousandths of a place along its path (ANIM-31) |
+/// | 187 | Setup's opacity while it leaves, in thousandths, or -1 while it isn't leaving (ANIM-32) |
+/// | 188 | Setup's scale while it leaves, in thousandths (ANIM-32) |
+/// | 189 | How many times setup has finished since MeeGone started: when it changes, the host says where the other views are (ONB-01) |
+/// | 190–192 | The stops of the wordmark's gradient on Welcome, as ARGB (ADR 0045) |
 fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
     let [events, applications, recent] = frame.pages;
     let menu_items = frame.menu.map_or(0, |menu| {
@@ -4091,10 +4408,61 @@ fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
         DailyImage::Unavailable => 2,
     });
     slots[window + 26] = revision(frame.setup_image);
-    slots[window + 27] = i32::from(frame.home_banner);
+    slots[window + 27] = i32::from(frame.banner_drawn);
     slots[window + 28] = i32::from(frame.failed.bits());
     slots[window + 29] = i32::from(frame.stopped.bits());
+    let palette = &frame.palette;
+    let presences = &frame.presences;
+    let added = [
+        argb(palette.surface_2),
+        argb(palette.on_accent),
+        argb(palette.danger),
+        argb(palette.on_danger),
+        argb(palette.switch_off),
+        tinted(palette.shadow),
+        tinted(palette.icon_ring),
+        i32::from(frame.indicator_bars[0]),
+        i32::from(frame.indicator_bars[1]),
+        i32::from(frame.indicator_bars[2]),
+        i32::from(presences.menu),
+        i32::from(presences.settings),
+        i32::from(presences.details),
+        i32::from(presences.past),
+        i32::from(presences.dialog),
+        i32::from(presences.dialog_scrim),
+        i32::from(presences.toast),
+        i32::from(presences.edit_pills),
+        i32::from(presences.close_pills),
+        i32::from(presences.banner),
+        i32::from(presences.shown),
+        i32::from(presences.menu_scale),
+        i32::from(presences.dialog_scale),
+        i32::from(presences.rise_centi_dp),
+        frame
+            .tick_in_ms
+            .map_or(-1, |ms| i32::try_from(ms).unwrap_or(i32::MAX)),
+        // Unsigned in Rust; the host only compares it.
+        frame.apps.notices as i32,
+        frame
+            .recent
+            .map_or(0, |recent| i32::from(recent.removed_all)),
+        i32::from(frame.setup_again_offered),
+        frame.setup.map_or(0, |setup| i32::from(setup.path.bits())),
+        frame.setup_motion.track,
+        frame.setup_motion.leaving.map_or(-1, i32::from),
+        i32::from(frame.setup_motion.scale),
+        i32::from(frame.setup_finishes),
+        argb(palette.wordmark[0]),
+        argb(palette.wordmark[1]),
+        argb(palette.wordmark[2]),
+    ];
+    slots[PALETTE_SLOTS..PALETTE_SLOTS + added.len()].copy_from_slice(&added);
     slots
+}
+
+/// A colour with its alpha, from 0 to 255, as Android's `int` ARGB.
+fn tinted((colour, alpha): (Rgb, u8)) -> i32 {
+    (argb(colour) & 0x00FF_FFFF) | i32::from(alpha) << 24
 }
 
 /// A notification menu item's code, mirrored in `HomeViews.java`: its bit in the frame's slot

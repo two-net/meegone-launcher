@@ -3,8 +3,11 @@ package io.github.twonet.meegone;
 import android.content.Context;
 import android.graphics.Insets;
 import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -13,12 +16,10 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
-import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.function.Consumer;
@@ -27,6 +28,10 @@ import java.util.function.Consumer;
  * App search (SRCH-01 to SRCH-05, ADR 0016): a field in a pill at the top of the Applications
  * page, search's results in their own {@link AppsGrid} below it, and what shows when nothing
  * matches.
+ *
+ * <p>The field is a 44 dp pill in a 48 dp bar, with the search glyph before it and Cancel, which
+ * closes search, after it (SRCH-04, ADR 0045). When nothing matches, the web search is a card
+ * with the search glyph (SRCH-05).
  *
  * <p>The field sits in a band below the safe area's top. It shows as far as the frame says the
  * band is pulled down, sliding in and fading with the pull (ANIM-16); the Applications grid below
@@ -43,6 +48,14 @@ import java.util.function.Consumer;
  */
 final class SearchPanel extends FrameLayout {
     private static final float FIELD_DP = 48f;
+    /** The pill inside the bar, and the glyphs. */
+    private static final float PILL_DP = 44f;
+    private static final float GLYPH_DP = 20f;
+    private static final float GLYPH_START_DP = 14f;
+    private static final float CANCEL_SIDE_DP = 12f;
+    private static final float WEB_CORNER_DP = 14f;
+    private static final float WEB_SP = 15f;
+    private static final int MEDIUM = 600;
     /** Room above and below the field, inside its band. */
     private static final float GAP_DP = 8f;
     /** The field's sides, from the safe area's, as the grid's cells. */
@@ -53,7 +66,12 @@ final class SearchPanel extends FrameLayout {
     private static final float NONE_TOP_DP = 24f;
 
     private final EditText field;
+    /** The pill: the search glyph, the field and Cancel. */
+    private final LinearLayout bar;
+    private final ImageView glyph;
+    private final TextView cancel;
     private final GradientDrawable pill;
+    private final GradientDrawable webCard;
     private final AppsGrid results;
     /** What shows when nothing matches: a line saying so and, if offered, a web search. */
     private final LinearLayout nothing;
@@ -79,11 +97,11 @@ final class SearchPanel extends FrameLayout {
 
     /**
      * {@code results} is search's own grid. {@code changed} takes the field's text after each
-     * change, {@code submitted} runs on the action key and {@code webSearched} on "Search the
-     * web".
+     * change, {@code submitted} runs on the action key, {@code webSearched} on "Search the web"
+     * and {@code cancelled} on Cancel.
      */
     SearchPanel(Context context, AppsGrid results, Consumer<String> changed, Runnable submitted,
-            Runnable webSearched) {
+            Runnable webSearched, Runnable cancelled) {
         super(context);
         this.results = results;
         float density = getResources().getDisplayMetrics().density;
@@ -109,15 +127,18 @@ final class SearchPanel extends FrameLayout {
         nothing.addView(none, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         web = new TextView(context);
-        web.setTextSize(TypedValue.COMPLEX_UNIT_SP, NONE_SP);
-        web.setGravity(Gravity.CENTER);
+        web.setTextSize(TypedValue.COMPLEX_UNIT_SP, WEB_SP);
+        web.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         web.setSingleLine(true);
         web.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         web.setMinHeight(Math.round(FIELD_DP * density));
-        web.setPadding(margin, 0, margin, 0);
+        web.setPaddingRelative(Math.round(16 * density), 0, Math.round(16 * density), 0);
+        web.setCompoundDrawablePadding(Math.round(12 * density));
+        webCard = new GradientDrawable();
+        webCard.setCornerRadius(WEB_CORNER_DP * density);
         web.setOnClickListener(view -> webSearched.run());
         LinearLayout.LayoutParams webParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         webParams.topMargin = gap;
         nothing.addView(web, webParams);
         addView(nothing, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
@@ -132,11 +153,40 @@ final class SearchPanel extends FrameLayout {
         field.setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_SP);
         field.setMinHeight(Math.round(FIELD_DP * density));
         field.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        field.setPaddingRelative(margin, 0, margin, 0);
+        field.setPaddingRelative(Math.round(8 * density), 0, Math.round(4 * density), 0);
+        field.setBackground(null);
+
+        bar = new LinearLayout(context);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setMinimumHeight(Math.round(FIELD_DP * density));
         pill = new GradientDrawable();
-        pill.setCornerRadius(FIELD_DP * density / 2f);
-        field.setBackground(pill);
-        field.setVisibility(INVISIBLE);
+        pill.setCornerRadius(PILL_DP * density / 2f);
+        int inset = Math.round((FIELD_DP - PILL_DP) * density / 2f);
+        bar.setBackground(new InsetDrawable(pill, 0, inset, 0, inset));
+        bar.setVisibility(INVISIBLE);
+        glyph = new ImageView(context);
+        // The field's hint says what it is for.
+        glyph.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        int glyphPx = Math.round(GLYPH_DP * density);
+        LinearLayout.LayoutParams glyphAt = new LinearLayout.LayoutParams(glyphPx, glyphPx);
+        glyphAt.setMarginStart(Math.round(GLYPH_START_DP * density));
+        bar.addView(glyph, glyphAt);
+        bar.addView(field, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        cancel = new TextView(context);
+        cancel.setText(R.string.search_cancel);
+        cancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_SP);
+        cancel.setTypeface(Typeface.create(Typeface.DEFAULT, MEDIUM, false));
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setSingleLine(true);
+        cancel.setMinHeight(Math.round(FIELD_DP * density));
+        cancel.setMinWidth(Math.round(A11y.TARGET_DP * density));
+        int cancelSide = Math.round(CANCEL_SIDE_DP * density);
+        cancel.setPadding(cancelSide, 0, cancelSide, 0);
+        cancel.setOnClickListener(view -> cancelled.run());
+        bar.addView(cancel, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         field.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
@@ -162,7 +212,7 @@ final class SearchPanel extends FrameLayout {
             }
             return false;
         });
-        addView(field, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
+        addView(bar, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
                 Gravity.TOP));
     }
 
@@ -181,11 +231,11 @@ final class SearchPanel extends FrameLayout {
         }
         this.safe = safe;
         this.keyboard = keyboard;
-        LayoutParams params = (LayoutParams) field.getLayoutParams();
+        LayoutParams params = (LayoutParams) bar.getLayoutParams();
         params.topMargin = safe.top + gap;
         params.leftMargin = safe.left + margin;
         params.rightMargin = safe.right + margin;
-        field.setLayoutParams(params);
+        bar.setLayoutParams(params);
         LayoutParams nothingParams = (LayoutParams) nothing.getLayoutParams();
         nothingParams.leftMargin = safe.left + margin;
         nothingParams.rightMargin = safe.right + margin;
@@ -203,7 +253,7 @@ final class SearchPanel extends FrameLayout {
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
         int newTop = safe.top;
-        int newBottom = field.getBottom() + gap;
+        int newBottom = bar.getBottom() + gap;
         if (newTop != bandTop || newBottom != bandBottom) {
             bandTop = newTop;
             bandBottom = newBottom;
@@ -239,10 +289,10 @@ final class SearchPanel extends FrameLayout {
         }
         boolean shown = open || reveal > 0;
         setVisibility(shown ? VISIBLE : INVISIBLE);
-        field.setVisibility(shown ? VISIBLE : INVISIBLE);
+        bar.setVisibility(shown ? VISIBLE : INVISIBLE);
         float height = bandHeight();
-        field.setTranslationY(reveal - height);
-        field.setAlpha(Math.max(0f, Math.min(1f, reveal / height)));
+        bar.setTranslationY(reveal - height);
+        bar.setAlpha(Math.max(0f, Math.min(1f, reveal / height)));
         results.setVisibility(resultsShown ? VISIBLE : INVISIBLE);
         nothing.setVisibility(nothingFound ? VISIBLE : GONE);
         web.setVisibility(webOffered ? VISIBLE : GONE);
@@ -268,9 +318,16 @@ final class SearchPanel extends FrameLayout {
         field.setTextColor(foreground);
         field.setHintTextColor(dim);
         Themed.textField(field, accent);
+        glyph.setImageDrawable(Glyphs.tinted(getContext(), R.drawable.glyph_search, dim));
+        cancel.setTextColor(accent);
+        cancel.setBackground(SettingsRows.ripple(foreground));
         none.setTextColor(dim);
-        web.setTextColor(accent);
-        web.setBackground(SettingsRows.ripple(foreground));
+        web.setTextColor(foreground);
+        webCard.setColor(surface);
+        web.setBackground(new RippleDrawable(SettingsRows.pressed(foreground), webCard, null));
+        web.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                sized(Glyphs.tinted(getContext(), R.drawable.glyph_search, accent)), null, null,
+                null);
     }
 
     /**
@@ -290,20 +347,7 @@ final class SearchPanel extends FrameLayout {
     }
 
     private void showKeyboard() {
-        if (!field.hasFocus()) {
-            return;
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowInsetsController controller = field.getWindowInsetsController();
-            if (controller != null) {
-                controller.show(WindowInsets.Type.ime());
-                return;
-            }
-        }
-        InputMethodManager keyboards = getContext().getSystemService(InputMethodManager.class);
-        if (keyboards != null) {
-            keyboards.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
-        }
+        Keyboards.show(field);
     }
 
     /**
@@ -317,10 +361,7 @@ final class SearchPanel extends FrameLayout {
 
     /** Search closed: the keyboard goes, and the field empties without telling anyone. */
     void dismiss() {
-        InputMethodManager keyboards = getContext().getSystemService(InputMethodManager.class);
-        if (keyboards != null) {
-            keyboards.hideSoftInputFromWindow(field.getWindowToken(), 0);
-        }
+        Keyboards.hide(field);
         field.clearFocus();
         muted = true;
         field.setText("");
@@ -331,6 +372,15 @@ final class SearchPanel extends FrameLayout {
     Rect firstIcon() {
         AppCell first = results.cellAt(0);
         return first != null && first.isShown() ? first.iconOnScreen() : new Rect();
+    }
+
+    /** {@code glyph} at the glyphs' size, or null. */
+    private Drawable sized(Drawable glyph) {
+        if (glyph != null) {
+            int px = Math.round(GLYPH_DP * getResources().getDisplayMetrics().density);
+            glyph.setBounds(0, 0, px, px);
+        }
+        return glyph;
     }
 
     /** The field, for the debug build's accessibility audit (ADR 0038). */

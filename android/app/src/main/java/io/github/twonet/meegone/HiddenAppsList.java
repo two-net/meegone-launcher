@@ -30,11 +30,9 @@ final class HiddenAppsList extends LinearLayout {
     static final int FIELDS = 5;
     private static final int WORK = 1;
     private static final int AVAILABLE = 2;
-    private static final float GROUP_SP = 14f;
-    private static final float TITLE_SP = 18f;
-    private static final float TEXT_SP = 16f;
+    private static final float TEXT_SP = SettingsRows.TEXT_SP;
     private static final float ICON_DP = 40f;
-    private static final float ROW_DP = 56f;
+    private static final float ROW_DP = SettingsRows.ROW_DP;
     private static final float GAP_DP = 16f;
     /**
      * How faint an unavailable app's icon is, as in the grid; its label is in the secondary
@@ -50,16 +48,16 @@ final class HiddenAppsList extends LinearLayout {
     private final LinearLayout rows;
     private final int iconSize;
     private final int rowHeight;
-    private final int target;
     private final int gap;
     /** The list's revision, and its apps' fields, as last filled. */
     private int revision;
     private String[] fields = new String[0];
     /** The place whose Unhide was tapped, which screen readers move on from, or -1. */
     private int unhid = -1;
-    private int foreground = -1;
-    private int dim = -1;
-    private int accent = -1;
+    private Palette palette;
+    private int foreground;
+    private int dim;
+    private int accent;
 
     HiddenAppsList(Context context, AppIcons icons, Unhide unhide) {
         super(context);
@@ -68,15 +66,13 @@ final class HiddenAppsList extends LinearLayout {
         float density = getResources().getDisplayMetrics().density;
         iconSize = Math.round(ICON_DP * density);
         rowHeight = Math.round(ROW_DP * density);
-        target = Math.round(A11y.TARGET_DP * density);
         gap = Math.round(GAP_DP * density);
-        setOrientation(VERTICAL);
-
-        group = heading(R.string.settings_group_applications, GROUP_SP);
-        addView(group, wrap());
-        title = heading(R.string.hidden_apps, TITLE_SP);
+        // A group like the others, under the same heading (ADR 0045).
+        SettingsRows.startGroup(this);
+        group = SettingsRows.heading(this, R.string.settings_group_applications);
+        title = heading(R.string.hidden_apps, TEXT_SP);
         LayoutParams titleParams = wrap();
-        titleParams.topMargin = gap / 2;
+        titleParams.topMargin = Math.round(11 * density);
         addView(title, titleParams);
 
         rows = new LinearLayout(context);
@@ -139,9 +135,7 @@ final class HiddenAppsList extends LinearLayout {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(rowHeight);
 
-        ImageView icon = new ImageView(context);
-        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ImageView icon = new IconView(context);
         icon.setImageDrawable(icon(index));
         icon.setAlpha(available ? 1f : UNAVAILABLE_ALPHA);
         row.addView(icon, new LayoutParams(iconSize, iconSize));
@@ -159,13 +153,9 @@ final class HiddenAppsList extends LinearLayout {
 
         TextView button = new TextView(context);
         button.setTag(Unhide.class);
-        button.setText(R.string.hidden_app_unhide);
+        // A text button, as elsewhere in Settings (ADR 0045).
+        SettingsRows.button(button, R.string.hidden_app_unhide);
         button.setContentDescription(getResources().getString(R.string.action_unhide, name));
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_SP);
-        button.setGravity(Gravity.CENTER);
-        button.setMinWidth(target);
-        button.setMinHeight(target);
-        button.setPadding(gap, 0, gap, 0);
         int at = revision;
         button.setOnClickListener(view -> {
             unhid = index;
@@ -193,13 +183,14 @@ final class HiddenAppsList extends LinearLayout {
     }
 
     /** The theme's colours (THEME-03): text, secondary text, and Unhide in the accent. */
-    void colour(int foreground, int dim, int accent) {
-        if (foreground == this.foreground && dim == this.dim && accent == this.accent) {
+    void colour(Palette palette) {
+        if (palette == null || palette.equals(this.palette)) {
             return;
         }
-        this.foreground = foreground;
-        this.dim = dim;
-        this.accent = accent;
+        this.palette = palette;
+        foreground = palette.foreground;
+        dim = palette.dim;
+        accent = palette.accent;
         paint();
     }
 

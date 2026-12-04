@@ -41,6 +41,8 @@ pub enum Problem {
     AppInfoUnavailable,
     /// Neither a notification nor its app could open (EVT-06).
     NotificationUnavailable,
+    /// A notification's action couldn't run: the app withdrew it (EVT-14).
+    NotificationActionUnavailable,
     /// The system refused to remove notifications (EVT-07, EVT-08).
     NotificationsDismissUnavailable,
     /// Neither an app's notification settings nor its App info could open (EVT-08).
@@ -121,7 +123,7 @@ pub enum Problem {
 
 impl Problem {
     /// Every problem, in declaration order.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::AccessDenied,
         Self::SystemFailed,
         Self::AppListUnavailable,
@@ -133,6 +135,7 @@ impl Problem {
         Self::UninstallUnavailable,
         Self::AppInfoUnavailable,
         Self::NotificationUnavailable,
+        Self::NotificationActionUnavailable,
         Self::NotificationsDismissUnavailable,
         Self::NotificationSettingsUnavailable,
         Self::AlarmUnavailable,
@@ -184,6 +187,7 @@ impl Problem {
             Self::UninstallUnavailable => "uninstall_unavailable",
             Self::AppInfoUnavailable => "app_info_unavailable",
             Self::NotificationUnavailable => "notification_unavailable",
+            Self::NotificationActionUnavailable => "notification_action_unavailable",
             Self::NotificationsDismissUnavailable => "notifications_dismiss_unavailable",
             Self::NotificationSettingsUnavailable => "notification_settings_unavailable",
             Self::AlarmUnavailable => "alarm_unavailable",

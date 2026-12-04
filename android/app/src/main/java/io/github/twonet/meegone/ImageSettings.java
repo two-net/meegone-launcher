@@ -22,7 +22,7 @@ import android.widget.TextView;
  *   <li>where the device didn't keep the image, that it may not appear on the lock screen (SRS
  *       C5);
  *   <li>after three days of failed checks, "Daily image unavailable" with Try again (SRS 7.6);
- *   <li>Region, Automatic or one the feed offers, chosen in a dialog (WALL-05);
+ *   <li>Region, Automatic or one the feed offers, chosen from a dropdown (WALL-05, ADR 0045);
  *   <li>"Use mobile data", which lets the daily image download over mobile data (WALL-04);
  *   <li>"Show card in Events", which hides or shows the image-of-the-day card (EVT-12);
  *   <li>while it is on, "Choose from the past week", which opens the past week's images
@@ -40,8 +40,8 @@ final class ImageSettings extends LinearLayout {
         /** "Daily lock-screen image" was switched. */
         void dailyImage(boolean on);
 
-        /** Region was tapped: the choice of regions opens (WALL-05). */
-        void region();
+        /** Region was tapped: the list of regions opens at {@code anchor}, its dropdown (WALL-05). */
+        void region(TextView anchor);
 
         /** "Update now", or Resume while daily updates are paused, was tapped. */
         void updateNow();
@@ -100,18 +100,16 @@ final class ImageSettings extends LinearLayout {
     private final LinearLayout unavailable;
     private final TextView unavailableText;
     private final TextView tryAgain;
-    private final LinearLayout region;
-    private final TextView regionTitle;
-    private final TextView regionValue;
+    private final SettingsRows.Select region;
     private final Switch useMobileData;
     private final Switch showCard;
     private final TextView pastImages;
     private final TextView updateNow;
     private final TextView resetLockScreen;
     private final TextView wallpaperSettings;
-    private int foreground = -1;
-    private int dim = -1;
-    private int accent = -1;
+    private Palette palette;
+    private int dim;
+    private int accent;
 
     ImageSettings(Context context, Listener listener) {
         super(context);
@@ -147,10 +145,7 @@ final class ImageSettings extends LinearLayout {
         // The last problem, below "Daily image unavailable" when that shows (WALL-16).
         problem = SettingsRows.note(this);
 
-        regionTitle = new TextView(context);
-        regionValue = new TextView(context);
-        region = SettingsRows.titled(
-                this, regionTitle, regionValue, R.string.image_region, listener::region);
+        region = SettingsRows.select(this, R.string.image_region, listener::region);
         useMobileData = SettingsRows.switchRow(this, R.string.use_mobile_data);
         useMobileData.setOnClickListener(
                 view -> listener.useMobileData(useMobileData.isChecked()));
@@ -221,9 +216,7 @@ final class ImageSettings extends LinearLayout {
 
     /** Shows the region chosen, in words, such as "Automatic (English (United States))". */
     void showRegion(String name) {
-        if (!name.contentEquals(regionValue.getText())) {
-            regionValue.setText(name);
-        }
+        region.show(name);
     }
 
     /**
@@ -278,13 +271,14 @@ final class ImageSettings extends LinearLayout {
     }
 
     /** The theme's colours (THEME-03). */
-    void colour(int foreground, int dim, int accent) {
-        if (foreground == this.foreground && dim == this.dim && accent == this.accent) {
+    void colour(Palette palette) {
+        if (palette == null || palette.equals(this.palette)) {
             return;
         }
-        this.foreground = foreground;
-        this.dim = dim;
-        this.accent = accent;
+        this.palette = palette;
+        int foreground = palette.foreground;
+        dim = palette.dim;
+        accent = palette.accent;
         group.setTextColor(dim);
         unavailableReason.setTextColor(dim);
         updated.setTextColor(dim);
@@ -293,16 +287,14 @@ final class ImageSettings extends LinearLayout {
         for (TextView text : new TextView[] {pausedText, pinnedText, unavailableText}) {
             text.setTextColor(foreground);
         }
-        regionTitle.setTextColor(foreground);
-        regionValue.setTextColor(dim);
-        region.setBackground(SettingsRows.ripple(foreground));
+        region.colour(palette);
         for (TextView button : new TextView[] {
             resume, unpin, tryAgain, pastImages, updateNow, resetLockScreen, wallpaperSettings
         }) {
             SettingsRows.colourButton(button, foreground, dim, accent);
         }
         for (Switch row : new Switch[] {dailyImage, useMobileData, showCard}) {
-            SettingsRows.colourSwitch(row, foreground, dim, accent);
+            SettingsRows.colourSwitch(row, palette);
         }
     }
 }

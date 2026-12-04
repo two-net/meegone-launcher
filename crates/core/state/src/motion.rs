@@ -103,7 +103,89 @@ pub enum Easing {
     /// Out and back: from 0 up to 1 half-way and down to 0 again, smoothly at both ends, as the
     /// icon an app is held over pulses (ANIM-14).
     Pulse,
+    /// A cubic Bézier curve from (0, 0) to (1, 1), as CSS's `cubic-bezier()`: the demo's
+    /// curves (ADR 0045). Those that rise past 1 overshoot and come back.
+    Bezier(CubicBezier),
 }
+
+/// The two inner points of a cubic Bézier easing curve, in thousandths, as CSS writes
+/// `cubic-bezier(x1, y1, x2, y2)`. Each x stays between 0 and 1000, so time only goes forward;
+/// a y may go past either end, so the motion overshoots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CubicBezier {
+    pub x1: i16,
+    pub y1: i16,
+    pub x2: i16,
+    pub y2: i16,
+}
+
+impl CubicBezier {
+    const fn new(x1: i16, y1: i16, x2: i16, y2: i16) -> Self {
+        Self { x1, y1, x2, y2 }
+    }
+
+    /// The curve's height where it is `x` across, which must be between 0 and 1.
+    fn at(self, x: f64) -> f64 {
+        let [x1, y1, x2, y2] = [self.x1, self.y1, self.x2, self.y2].map(|v| f64::from(v) / 1000.0);
+        // One coordinate of the curve at parameter `t`, and how fast it changes.
+        let point = |t: f64, p1: f64, p2: f64| {
+            let u = 1.0 - t;
+            3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t
+        };
+        let slope = |t: f64, p1: f64, p2: f64| {
+            let u = 1.0 - t;
+            3.0 * u * u * p1 + 6.0 * u * t * (p2 - p1) + 3.0 * t * t * (1.0 - p2)
+        };
+        // The parameter where the curve is `x` across: Newton's steps, which are quick where
+        // the curve is steep, then halving the interval wherever they didn't get there.
+        let mut t = x;
+        for _ in 0..8 {
+            let error = point(t, x1, x2) - x;
+            if error.abs() < 1e-7 {
+                return point(t, y1, y2);
+            }
+            let d = slope(t, x1, x2);
+            if d.abs() < 1e-6 {
+                break;
+            }
+            t = (t - error / d).clamp(0.0, 1.0);
+        }
+        let (mut low, mut high) = (0.0, 1.0);
+        t = x;
+        for _ in 0..40 {
+            let across = point(t, x1, x2);
+            if (across - x).abs() < 1e-7 {
+                break;
+            }
+            if across < x {
+                low = t;
+            } else {
+                high = t;
+            }
+            t = (low + high) / 2.0;
+        }
+        point(t, y1, y2)
+    }
+}
+
+// The demo's curves (ADR 0045).
+
+/// Out fast, a little past the end and back: menus and the brief message come in on it.
+pub const EMPHASIZED: CubicBezier = CubicBezier::new(200, 900, 300, 1200);
+/// The pills at the foot of the views, a little further past the end.
+pub const PILL_EASE: CubicBezier = CubicBezier::new(200, 900, 300, 1250);
+/// A dialog's card.
+pub const DIALOG_EASE: CubicBezier = CubicBezier::new(200, 900, 300, 1150);
+/// The home-app banner.
+pub const BANNER_EASE: CubicBezier = CubicBezier::new(200, 900, 300, 1100);
+/// Screens that slide over the home views: fast at first, settling without overshoot.
+pub const SHEET_EASE: CubicBezier = CubicBezier::new(200, 800, 200, 1000);
+/// First-run setup's steps.
+pub const SETUP_EASE: CubicBezier = CubicBezier::new(200, 850, 250, 1000);
+/// Slow at first, then fast, for what leaves.
+pub const ACCELERATE: CubicBezier = CubicBezier::new(400, 0, 1000, 1000);
+/// CSS's `ease`: fades.
+pub const STANDARD: CubicBezier = CubicBezier::new(250, 100, 250, 1000);
 
 /// How far [`Easing::Pop`] goes past its end.
 const POP_TENSION: f64 = 0.8;
@@ -123,6 +205,9 @@ impl Easing {
                 t * t * ((POP_TENSION + 1.0) * t + POP_TENSION) + 1.0
             }
             Self::Pulse => (1.0 - (t * TAU).cos()) / 2.0,
+            // Exactly at the ends, whatever rounding the curve's solution has.
+            Self::Bezier(_) if t == 0.0 || t == 1.0 => t,
+            Self::Bezier(curve) => curve.at(t),
         }
     }
 }
@@ -275,6 +360,65 @@ pub const APP_INSTALL_REMOVE: Tween = Tween::new(200, Easing::Decelerate);
 /// ANIM-22
 pub const IMAGE_CROSSFADE: Tween = Tween::new(300, Easing::Decelerate);
 
+/// Something that comes and goes, such as a menu: how it comes in, and how it leaves. Leaving
+/// part-way through coming, or the other way round, starts from where it is drawn (ANIM-03).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ComeAndGo {
+    pub enter: Tween,
+    pub leave: Tween,
+}
+
+/// ANIM-25: a menu grows and fades in from where it was opened…
+pub const MENU: ComeAndGo = ComeAndGo {
+    enter: Tween::new(170, Easing::Bezier(EMPHASIZED)),
+    // The demo's 120 ms, made ANIM-06's shortest.
+    leave: Tween::new(150, Easing::Bezier(ACCELERATE)),
+};
+/// …from this scale, and leaves shrinking to [`MENU_LEAVE_SCALE`].
+pub const MENU_ENTER_SCALE: f64 = 0.85;
+pub const MENU_LEAVE_SCALE: f64 = 0.92;
+/// ANIM-26: Settings, the image details and the past week slide in from the end edge, and back
+/// out to it.
+pub const SHEET: ComeAndGo = ComeAndGo {
+    enter: Tween::new(320, Easing::Bezier(SHEET_EASE)),
+    leave: Tween::new(320, Easing::Bezier(SHEET_EASE)),
+};
+/// ANIM-27: a dialog's card grows in from [`DIALOG_ENTER_SCALE`] over its scrim…
+pub const DIALOG: ComeAndGo = ComeAndGo {
+    enter: Tween::new(200, Easing::Bezier(DIALOG_EASE)),
+    leave: Tween::new(150, Easing::Bezier(ACCELERATE)),
+};
+pub const DIALOG_ENTER_SCALE: f64 = 0.9;
+/// …which fades in and out.
+pub const DIALOG_SCRIM: ComeAndGo = ComeAndGo {
+    enter: Tween::new(160, Easing::Bezier(STANDARD)),
+    // The demo's 140 ms, made ANIM-06's shortest.
+    leave: Tween::new(150, Easing::Bezier(STANDARD)),
+};
+/// ANIM-28: a brief message rises [`RISE_DP`] as it fades in, and sinks as it goes.
+pub const TOAST: ComeAndGo = ComeAndGo {
+    enter: Tween::new(220, Easing::Bezier(EMPHASIZED)),
+    leave: Tween::new(180, Easing::Bezier(STANDARD)),
+};
+/// ANIM-29: so do the pills at the foot of the views, Done and Clear all.
+pub const PILL: ComeAndGo = ComeAndGo {
+    enter: Tween::new(240, Easing::Bezier(PILL_EASE)),
+    leave: Tween::new(180, Easing::Bezier(STANDARD)),
+};
+/// How far, in dp, a brief message or a pill rises as it comes in.
+pub const RISE_DP: f64 = 16.0;
+/// ANIM-30: the home-app banner slides up from below its place, and back down.
+pub const BANNER: ComeAndGo = ComeAndGo {
+    enter: Tween::new(300, Easing::Bezier(BANNER_EASE)),
+    leave: Tween::new(200, Easing::Bezier(STANDARD)),
+};
+/// ANIM-31: first-run setup slides from one step to the next.
+pub const SETUP_STEP: Tween = Tween::new(350, Easing::Bezier(SETUP_EASE));
+/// ANIM-32: when setup ends, it fades out growing to [`SETUP_LEAVE_SCALE`] while the home views
+/// come back as they do from an app (ANIM-09).
+pub const SETUP_LEAVE: Tween = Tween::new(300, Easing::Bezier(SETUP_EASE));
+pub const SETUP_LEAVE_SCALE: f64 = 1.05;
+
 /// Every moment of the motion catalogue, with what cues it.
 pub const CATALOGUE: &[Moment] = &[
     moment("ANIM-07", Motion::Spring(SETTLE), Cue::Release),
@@ -307,6 +451,30 @@ pub const CATALOGUE: &[Moment] = &[
         Cue::Transition,
     ),
     moment("ANIM-22", Motion::Tween(IMAGE_CROSSFADE), Cue::Transition),
+    moment("ANIM-25", Motion::Tween(MENU.enter), Cue::Transition),
+    moment("ANIM-25", Motion::Tween(MENU.leave), Cue::Transition),
+    moment("ANIM-26", Motion::Tween(SHEET.enter), Cue::Transition),
+    moment("ANIM-26", Motion::Tween(SHEET.leave), Cue::Transition),
+    moment("ANIM-27", Motion::Tween(DIALOG.enter), Cue::Transition),
+    moment("ANIM-27", Motion::Tween(DIALOG.leave), Cue::Transition),
+    moment(
+        "ANIM-27",
+        Motion::Tween(DIALOG_SCRIM.enter),
+        Cue::Transition,
+    ),
+    moment(
+        "ANIM-27",
+        Motion::Tween(DIALOG_SCRIM.leave),
+        Cue::Transition,
+    ),
+    moment("ANIM-28", Motion::Tween(TOAST.enter), Cue::Transition),
+    moment("ANIM-28", Motion::Tween(TOAST.leave), Cue::Transition),
+    moment("ANIM-29", Motion::Tween(PILL.enter), Cue::Transition),
+    moment("ANIM-29", Motion::Tween(PILL.leave), Cue::Transition),
+    moment("ANIM-30", Motion::Tween(BANNER.enter), Cue::Transition),
+    moment("ANIM-30", Motion::Tween(BANNER.leave), Cue::Transition),
+    moment("ANIM-31", Motion::Tween(SETUP_STEP), Cue::Transition),
+    moment("ANIM-32", Motion::Tween(SETUP_LEAVE), Cue::Transition),
 ];
 
 const fn moment(id: &'static str, motion: Motion, cue: Cue) -> Moment {
@@ -385,6 +553,11 @@ pub const REST_SPEED_SCALE: f64 = 0.05;
 
 // Waits: how long a finger stays, or something is shown, never scaled with the speed.
 
+/// ANIM-28: how long a brief message stays, at least: the host lengthens it to what the
+/// system's accessibility settings ask for.
+pub const TOAST_HOLD: Duration = ms(2400);
+/// APPS-14: how long Sort A–Z can be undone, at least, likewise lengthened by the host.
+pub const UNDO_HOLD: Duration = ms(5000);
 /// ANIM-11: how long the view indicator stays after the views settle, before it fades out.
 pub const INDICATOR_HOLD: Duration = ms(600);
 /// APPS-12: a dragged icon takes a new place once its centre has stayed over it this long, so
@@ -820,9 +993,50 @@ mod tests {
     }
 
     #[test]
+    fn cubic_bezier_matches_css() {
+        // ADR 0045: the demo's curves, as browsers draw them.
+        let close = |a: f64, b: f64| (a - b).abs() < 0.002;
+        let at = |curve, x| Easing::Bezier(curve).at(x);
+        assert!(close(at(STANDARD, 0.25), 0.409), "{}", at(STANDARD, 0.25));
+        assert!(close(at(STANDARD, 0.5), 0.802), "{}", at(STANDARD, 0.5));
+        assert!(close(at(ACCELERATE, 0.5), 0.325), "{}", at(ACCELERATE, 0.5));
+        assert!(close(at(SHEET_EASE, 0.5), 0.946), "{}", at(SHEET_EASE, 0.5));
+        for curve in [EMPHASIZED, SHEET_EASE, ACCELERATE, STANDARD, PILL_EASE] {
+            assert_eq!(at(curve, 0.0), 0.0);
+            assert_eq!(at(curve, 1.0), 1.0);
+            assert_eq!(at(curve, f64::NAN), 1.0);
+        }
+    }
+
+    #[test]
+    fn named_curves_keep_time_going_forward_and_overshoot_a_little() {
+        // ANIM-02 bounds a gesture's settle; a transition may pop a little further.
+        for curve in [
+            EMPHASIZED,
+            PILL_EASE,
+            DIALOG_EASE,
+            BANNER_EASE,
+            SHEET_EASE,
+            SETUP_EASE,
+            ACCELERATE,
+            STANDARD,
+        ] {
+            assert!((0..=1000).contains(&curve.x1) && (0..=1000).contains(&curve.x2));
+            let peak = (0..=1000)
+                .map(|i| Easing::Bezier(curve).at(f64::from(i) / 1000.0))
+                .fold(0.0, f64::max);
+            assert!(peak <= 1.12, "{curve:?} peaks at {peak}");
+        }
+        let peak = (0..=1000)
+            .map(|i| Easing::Bezier(EMPHASIZED).at(f64::from(i) / 1000.0))
+            .fold(0.0, f64::max);
+        assert!((1.04..=1.08).contains(&peak), "{peak}");
+    }
+
+    #[test]
     fn the_catalogue_names_every_moment() {
-        // SRS 4.7.2: ANIM-07 to ANIM-22 each have a spec.
-        for number in 7..=22 {
+        // SRS 4.7.2: ANIM-07 to ANIM-22 and ANIM-25 to ANIM-32 each have a spec.
+        for number in (7..=22).chain(25..=32) {
             let id = format!("ANIM-{number:02}");
             assert!(
                 CATALOGUE.iter().any(|moment| moment.id == id),
@@ -929,5 +1143,7 @@ mod tests {
         assert_eq!(FOLDER_HOVER_GROW.length, FOLDER_HOVER);
         assert!(REORDER_DWELL < FOLDER_HOVER);
         assert!(INDICATOR_HOLD > INDICATOR_OUT.length);
+        assert!(TOAST_HOLD > TOAST.enter.length + TOAST.leave.length);
+        assert!(UNDO_HOLD >= ms(5000));
     }
 }

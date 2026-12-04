@@ -124,13 +124,15 @@ for pass in "${PASSES[@]}"; do
   fi
   adb shell settings put system font_scale "$scale"
   if $languages && [[ "$locale" != "$language" ]]; then
-    # MeeGone starts afresh in the pass's language, or the one it had.
-    adb shell am force-stop "$PACKAGE"
+    # MeeGone starts afresh in the pass's language, or the one it had. The language is set
+    # first: as the home app, MeeGone is started again as soon as it stops, in the language
+    # set by then.
     if [[ "$locale" != - ]]; then
       set_locales "$locale"
     else
       set_locales "$locales_found"
     fi
+    adb shell am force-stop "$PACKAGE"
     language=$locale
   fi
   # The activity is made again for the new size.
@@ -149,6 +151,17 @@ for pass in "${PASSES[@]}"; do
   log=$(adb logcat -d -v raw -s "$TAG:*" | grep -E '^(START|FAIL|SKIP|DONE) ')
   echo "$log"
   failures=$((failures + $(grep -c '^FAIL ' <<<"$log" || true)))
+  # A pass in a pseudo-locale counts only if the tour ran in it, and right to left in ar-XB.
+  if [[ "$locale" != - ]]; then
+    start=$(grep -m1 '^START ' <<<"$log" || true)
+    if [[ "$start" != *", $locale, "* ]]; then
+      echo "FAIL the $locale pass ran in another language: $start" >&2
+      failures=$((failures + 1))
+    elif [[ "$locale" == ar-* && "$start" != *"right to left"* ]]; then
+      echo "FAIL the $locale pass wasn't laid out right to left: $start" >&2
+      failures=$((failures + 1))
+    fi
+  fi
 done
 
 if ((failures > 0)); then

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MeeGone's launcher icon, its mark: its three views as cards fanned out, Events and Recent
+     behind, turned outwards and cut short beside the front card, and Applications in front
+     with its grid (ASSETS.md, ADR 0045). It stays inside the adaptive icon's 66 dp safe zone,
+     so every mask shows all of it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group>
+        <clip-path android:pathData="M0,0H40V108H0z" />
+        <group
+            android:pivotX="37"
+            android:pivotY="54"
+            android:rotation="-9">
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:fillAlpha="0.7"
+                android:pathData="M33,36h8a4,4 0,0 1,4 4v28a4,4 0,0 1,-4 4h-8a4,4 0,0 1,-4 -4v-28a4,4 0,0 1,4 -4z" />
+        </group>
+    </group>
+    <group>
+        <clip-path android:pathData="M68,0H108V108H68z" />
+        <group
+            android:pivotX="71"
+            android:pivotY="54"
+            android:rotation="9">
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:fillAlpha="0.7"
+                android:pathData="M67,36h8a4,4 0,0 1,4 4v28a4,4 0,0 1,-4 4h-8a4,4 0,0 1,-4 -4v-28a4,4 0,0 1,4 -4z" />
+        </group>
+    </group>
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M47,31h14a5,5 0,0 1,5 5v36a5,5 0,0 1,-5 5h-14a5,5 0,0 1,-5 -5v-36a5,5 0,0 1,5 -5zM47.5,45.5h3a2,2 0,0 1,2 2v3a2,2 0,0 1,-2 2h-3a2,2 0,0 1,-2 -2v-3a2,2 0,0 1,2 -2zM57.5,45.5h3a2,2 0,0 1,2 2v3a2,2 0,0 1,-2 2h-3a2,2 0,0 1,-2 -2v-3a2,2 0,0 1,2 -2zM47.5,55.5h3a2,2 0,0 1,2 2v3a2,2 0,0 1,-2 2h-3a2,2 0,0 1,-2 -2v-3a2,2 0,0 1,2 -2zM57.5,55.5h3a2,2 0,0 1,2 2v3a2,2 0,0 1,-2 2h-3a2,2 0,0 1,-2 -2v-3a2,2 0,0 1,2 -2z" />
+</vector>

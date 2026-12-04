@@ -3,6 +3,7 @@
 //! - [`StateHolder`] and [`Store`]: one state holder per feature, publishing immutable
 //!   snapshots and containing failures (ARCH-05, ARCH-09).
 //! - [`ThemeHolder`]: theme resolution, used by the shell and by Settings (THEME-01, THEME-02).
+//! - [`Age`]: how long ago something happened, as Recent and Events say it (REC-04, EVT-04).
 //! - [`motion`]: motion specifications and the spring physics that gesture-driven motion runs
 //!   on (SRS 4.7, ADR 0006).
 //!
@@ -18,16 +19,18 @@ compile_error!(
      `panic = \"abort\"` (ARCH-09, REL-07, ADR 0043)"
 );
 
+mod age;
 pub mod motion;
 mod store;
 mod theme;
 
+pub use age::Age;
 #[cfg(any(test, feature = "faults"))]
 pub use store::faults;
 pub use store::{Health, StateHolder, Store};
 pub use theme::{Theme, ThemeHolder, ThemeIntent, ThemeState, resolve_theme};
 
 pub use meegone_core_data::{
-    Access, App, AppId, HomeTarget, Notification, Problem, ProfileId, RecentDensity, RecentWindow,
-    Rect, Rgb, Shortcut, ThemeChoice,
+    Access, App, AppCategory, AppId, HomeTarget, Notification, Problem, ProfileId, RecentDensity,
+    RecentWindow, Rect, Rgb, Shortcut, ThemeChoice,
 };

@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.BitmapRegionDecoder;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
@@ -28,9 +29,9 @@ import java.util.concurrent.Executors;
 
 /**
  * The image-of-the-day card, below the notifications in Events (EVT-12, ADR 0022): an "Image of
- * the day" section header, then a flat card in the surface colour with today's lock-screen
- * image as a thumbnail, its title and its attribution, as the source provides it (LEGAL-03). A
- * tap opens the image details screen.
+ * the day" section header, then a card in the surface colour with 14 dp corners, today's
+ * lock-screen image as a 150 dp thumbnail, its title and its attribution, as the source provides
+ * it (LEGAL-03, ADR 0045). A tap opens the image details screen.
  *
  * <p>The Rust app decides whether the card shows and what it says; this view reads it again only
  * when the frame's revision changes. The thumbnail comes from the image cache's file, which it
@@ -46,16 +47,18 @@ final class ImageCard extends LinearLayout {
     private static final int ATTRIBUTION = 1;
     private static final int PATH = 2;
     private static final int KEY = 3;
-    /** Body text (SRS 5.2). */
-    private static final float BODY_SP = 15f;
-    private static final float DETAIL_SP = 13f;
+    /** The title, semibold, and the attribution (ADR 0045). */
+    private static final float TITLE_SP = 15f;
+    private static final float DETAIL_SP = 12.5f;
+    private static final int SEMIBOLD = 600;
     /** The side margins (SRS 5.2), inside the page's safe area. */
     private static final float MARGIN_DP = 16f;
-    /** Cards and panels (SRS 5.2). */
-    private static final float CORNER_DP = 12f;
+    /** The card's corners, and the room around its text (ADR 0045). */
+    private static final float CORNER_DP = 14f;
+    private static final float TEXT_SIDE_DP = 14f;
     private static final float GAP_DP = 12f;
-    /** The thumbnail is 16:9 of the card's width, and never taller than this. */
-    private static final float MAX_THUMBNAIL_DP = 240f;
+    /** The thumbnail's height, the card's whole width wide (ADR 0045). */
+    private static final float THUMBNAIL_DP = 150f;
     private static final int TITLE_LINES = 2;
     private static final int OPAQUE = 10_000;
 
@@ -116,7 +119,7 @@ final class ImageCard extends LinearLayout {
         section = new SectionHeader(context, R.string.image_of_the_day);
         addView(section, matchWidth());
 
-        // SRS 5.2: flat, 12 dp corners, the surface colour; the image keeps to the corners.
+        // ADR 0045: 14 dp corners, the surface colour; the image keeps to the corners.
         card = new LinearLayout(context);
         card.setOrientation(VERTICAL);
         plate.setCornerRadius(dp(CORNER_DP));
@@ -135,7 +138,7 @@ final class ImageCard extends LinearLayout {
             }
         });
 
-        thumbnail = new Thumbnail(context, dp(MAX_THUMBNAIL_DP));
+        thumbnail = new Thumbnail(context, dp(THUMBNAIL_DP));
         shownImage = image(context);
         incomingImage = image(context);
         incomingImage.setAlpha(0f);
@@ -143,18 +146,20 @@ final class ImageCard extends LinearLayout {
         thumbnail.addView(incomingImage, fill());
         card.addView(thumbnail, matchWidth());
 
+        int side = dp(TEXT_SIDE_DP);
         title = new TextView(context);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, BODY_SP);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, TITLE_SP);
+        title.setTypeface(Typeface.create(Typeface.DEFAULT, SEMIBOLD, false));
         title.setMaxLines(TITLE_LINES);
         title.setEllipsize(TextUtils.TruncateAt.END);
         LayoutParams titleParams = matchWidth();
-        titleParams.setMargins(margin, dp(GAP_DP), margin, 0);
+        titleParams.setMargins(side, dp(GAP_DP), side, 0);
         card.addView(title, titleParams);
         // LEGAL-03: in full, never cut short.
         attribution = new TextView(context);
         attribution.setTextSize(TypedValue.COMPLEX_UNIT_SP, DETAIL_SP);
         LayoutParams attributionParams = matchWidth();
-        attributionParams.setMargins(margin, dp(4), margin, margin);
+        attributionParams.setMargins(side, dp(2), side, side);
         card.addView(attribution, attributionParams);
         addView(card, matchWidth());
 
@@ -354,20 +359,20 @@ final class ImageCard extends LinearLayout {
     }
 
     /**
-     * The thumbnail's box: 16:9 of its width, at most {@link #MAX_THUMBNAIL_DP} tall. When its
-     * size changes, as on rotation, the image is decoded again for it.
+     * The thumbnail's box: its width, {@link #THUMBNAIL_DP} tall, or less on a very narrow
+     * window. When its size changes, as on rotation, the image is decoded again for it.
      */
     private final class Thumbnail extends FrameLayout {
-        private final int maxHeight;
+        private final int height;
 
-        Thumbnail(Context context, int maxHeight) {
+        Thumbnail(Context context, int height) {
             super(context);
-            this.maxHeight = maxHeight;
+            this.height = height;
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
 
         int heightFor(int width) {
-            return Math.min(width * 9 / 16, maxHeight);
+            return Math.min(width, height);
         }
 
         @Override

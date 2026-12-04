@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use meegone_core_data::fakes::{
-    self, Fakes, WORK_PROFILE, app, app_id, notification, used, work_app,
+    self, Fakes, WORK_PROFILE, app, app_id, in_category, notification, used, with_actions, work_app,
 };
 use meegone_core_data::storage::format::seal;
 use meegone_core_data::{
@@ -27,11 +27,12 @@ use meegone_core_data::{
 use meegone_core_state::{Access, Health, Theme};
 use meegone_core_ui::tokens;
 use meegone_launcher::{
-    AccessItem, AccessStatus, Age, AppMenuItem, BADGE_ROWS, Bounds, CardContent, CellKey,
-    CheckStatus, DailyImage, DetailsContent, Direction, EventsListMode, EventsMenuFrame, FolderId,
-    GridLayout, HomeView, Launcher, Layout, LiftFrame, MenuItem, NotificationMenuItem, PastAction,
-    PastContent, PinchEvent, PinchKind, PointerEvent, PointerKind, RECENT_ROWS, RecentFrame,
-    RecentMode, RecentWindow, SettingsGroup, SetupStep, Shared, ShellIntent, Surface, UpdateStatus,
+    AccessItem, AccessStatus, Age, AppCategory, AppMenuItem, AppsNotice, BADGE_ROWS, Bounds,
+    CardContent, CellKey, CheckStatus, DailyImage, DetailsContent, Direction, EventsListMode,
+    EventsMenuFrame, FolderId, GridLayout, HomeView, Launcher, Layout, LiftFrame, MenuItem,
+    NotificationMenuItem, PastAction, PastContent, PinchEvent, PinchKind, PointerEvent,
+    PointerKind, RECENT_ROWS, RecentFrame, RecentMode, RecentWindow, SettingsGroup, SetupStep,
+    Shared, ShellIntent, Surface, UpdateStatus,
 };
 
 /// A phone 1080 × 2400 px at 2.75 px per dp.
@@ -1005,7 +1006,7 @@ fn evt04_given_notifications_from_several_apps_then_events_groups_them_newest_fi
     );
     // EVT-09: the accent as the theme draws it, and a neutral marker without one.
     let theme = tokens(launcher.shell().theme().state().theme);
-    assert_eq!(rows[0].accent, theme.app_accent(Rgb::hex(0x34A853)));
+    assert_eq!(rows[0].accent, theme.app_marker(Rgb::hex(0x34A853)));
     assert_eq!(rows[2].accent, theme.text_secondary);
     assert_eq!(rows[2].activity, None);
     assert_eq!(rows[1].activity.as_deref(), Some("mail.Main"));
@@ -1379,6 +1380,15 @@ impl NotificationsAdapter for BrokenListener {
     fn open_app_settings(&self, _profile: ProfileId, _package: &str) -> Result<(), DataError> {
         Ok(())
     }
+
+    fn perform_action(
+        &self,
+        _key: &str,
+        _action: usize,
+        _from: Option<Rect>,
+    ) -> Result<(), DataError> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -1408,9 +1418,11 @@ fn evt13_given_notifications_showing_then_their_content_is_never_stored_or_print
     let fakes = Fakes::after_setup();
     *fakes.apps.apps.lock().unwrap() = vec![app("chat", "Chat")];
     *fakes.notifications.access.lock().unwrap() = Access::Granted;
+    // An action's title can say as much as the text (EVT-14).
     *fakes.notifications.active.lock().unwrap() = vec![Notification {
         title: "Robin".into(),
         text: "The code is 482913".into(),
+        actions: vec!["Copy 482913".into()],
         ..notification("c1", "chat")
     }];
     let (mut launcher, _) = on_a_phone(&fakes);
@@ -1420,6 +1432,7 @@ fn evt13_given_notifications_showing_then_their_content_is_never_stored_or_print
         launcher.view().events().rows()[0].text,
         "The code is 482913"
     );
+    assert_eq!(launcher.view().events().rows()[0].actions, ["Copy 482913"]);
     // The layout and settings are saved, as they would be on any day.
     launcher.dispatch(ShellIntent::OpenSettings);
     launcher.view().settings().wrap_around_toggled(false);
@@ -1438,6 +1451,162 @@ fn evt13_given_notifications_showing_then_their_content_is_never_stored_or_print
         assert!(!printed.contains(private), "{private:?} in {printed}");
         assert!(!stored.contains(private), "{private:?} in {stored}");
     }
+}
+
+/// Events with one message from Chat offering Mark as read and Archive, and three from Mail,
+/// on a phone; the rows read.
+fn actions_on_events(fakes: &Fakes) -> (Launcher, u32) {
+    *fakes.apps.apps.lock().unwrap() = vec![app("chat", "Chat"), app("mail", "Mail")];
+    *fakes.notifications.access.lock().unwrap() = Access::Granted;
+    *fakes.notifications.active.lock().unwrap() = vec![
+        with_actions(notification("c1", "chat"), &["Mark as read", "Archive"]),
+        with_actions(notification("m1", "mail"), &["Archive"]),
+        with_actions(notification("m2", "mail"), &["Archive"]),
+        with_actions(notification("m3", "mail"), &[]),
+    ];
+    let (mut launcher, _) = on_a_phone(fakes);
+    launcher.dispatch(ShellIntent::Swipe(Direction::Previous));
+    let revision = launcher.frame().events_list.expect("Events works").revision;
+    launcher.view().events().rows();
+    (launcher, revision)
+}
+
+const PILL: Rect = Rect {
+    left: 120,
+    top: 640,
+    right: 300,
+    bottom: 688,
+};
+
+#[test]
+fn evt14_a_notifications_action_runs_from_its_pill_and_the_notification_stays() {
+    // EVT-14, ANIM-08, ADR 0046: the app decides whether its notification goes.
+    let fakes = Fakes::after_setup();
+    let (mut launcher, revision) = actions_on_events(&fakes);
+    let rows = launcher.view().events().rows().to_vec();
+    let chat = rows.iter().position(|row| row.label == "Chat").unwrap();
+    assert_eq!(rows[chat].actions, ["Mark as read", "Archive"]);
+
+    assert!(
+        launcher
+            .view()
+            .events()
+            .action_tapped(revision, chat, 1, PILL)
+    );
+    launcher.frame();
+
+    assert_eq!(
+        *fakes.notifications.acted.lock().unwrap(),
+        [("c1".to_owned(), 1)]
+    );
+    assert_eq!(
+        *fakes.notifications.acted_from.lock().unwrap(),
+        [Some(PILL)]
+    );
+    assert!(fakes.notifications.dismissed.lock().unwrap().is_empty());
+    assert!(fakes.notifications.opened.lock().unwrap().is_empty());
+}
+
+#[test]
+fn evt14_a_group_of_several_offers_its_notifications_actions_once_expanded() {
+    // EVT-14, EVT-06: the group's row stands for all of them, so only each one's own row acts.
+    let fakes = Fakes::after_setup();
+    let (mut launcher, revision) = actions_on_events(&fakes);
+    let rows = launcher.view().events().rows().to_vec();
+    let mail = rows.iter().position(|row| row.label == "Mail").unwrap();
+    assert!(rows[mail].actions.is_empty());
+    assert!(
+        !launcher
+            .view()
+            .events()
+            .action_tapped(revision, mail, 0, PILL)
+    );
+
+    assert!(
+        launcher
+            .view()
+            .events()
+            .row_tapped(revision, mail, Rect::default())
+    );
+    let revision = launcher.frame().events_list.expect("Events works").revision;
+    let rows = launcher.view().events().rows().to_vec();
+    let offered: Vec<usize> = rows[mail + 1..mail + 4]
+        .iter()
+        .map(|row| row.actions.len())
+        .collect();
+    assert_eq!(offered, [1, 1, 0]);
+    let first = &fakes.notifications.active.lock().unwrap().clone();
+    assert!(
+        launcher
+            .view()
+            .events()
+            .action_tapped(revision, mail + 1, 0, PILL)
+    );
+    launcher.frame();
+
+    let acted = fakes.notifications.acted.lock().unwrap().clone();
+    assert_eq!(acted.len(), 1);
+    assert!(
+        first
+            .iter()
+            .any(|n| n.key == acted[0].0 && n.package == "mail")
+    );
+}
+
+#[test]
+fn evt14_an_action_the_app_withdrew_says_so() {
+    // EVT-14, L10N-01: a message for the status line, never the notification's content.
+    let fakes = Fakes::after_setup();
+    let (mut launcher, revision) = actions_on_events(&fakes);
+    *fakes.notifications.action_error.lock().unwrap() =
+        Some(DataError::Failed(Problem::NotificationActionUnavailable));
+    let chat = launcher
+        .view()
+        .events()
+        .rows()
+        .iter()
+        .position(|row| row.label == "Chat")
+        .unwrap();
+
+    assert!(
+        launcher
+            .view()
+            .events()
+            .action_tapped(revision, chat, 0, PILL)
+    );
+    launcher.frame();
+
+    assert_eq!(
+        launcher.shell().events().state().problem,
+        Some(Problem::NotificationActionUnavailable)
+    );
+}
+
+#[test]
+fn evt04_each_row_says_how_long_ago_and_moves_on_with_the_clock() {
+    // EVT-04, ADR 0046: the age moves on at the minute it changes, without reading the
+    // notifications again.
+    let fakes = Fakes::after_setup();
+    *fakes.system.now_ms.lock().unwrap() = 10 * HOUR_MS;
+    *fakes.apps.apps.lock().unwrap() = vec![app("chat", "Chat")];
+    *fakes.notifications.access.lock().unwrap() = Access::Granted;
+    *fakes.notifications.active.lock().unwrap() = vec![Notification {
+        posted_at_ms: 10 * HOUR_MS - 90_000,
+        ..notification("c1", "chat")
+    }];
+    let (mut launcher, _) = on_a_phone(&fakes);
+    launcher.dispatch(ShellIntent::Swipe(Direction::Previous));
+    launcher.frame();
+    assert_eq!(launcher.view().events().rows()[0].age, Age::Minutes(1));
+    let due = launcher.frame().tick_in_ms.expect("a shown age ticks");
+    assert_eq!(due, 30_000);
+
+    fakes.notifications.active.lock().unwrap().clear();
+    *fakes.system.now_ms.lock().unwrap() += due;
+    launcher.dispatch(ShellIntent::Tick);
+    launcher.frame();
+
+    assert_eq!(launcher.view().events().rows()[0].age, Age::Minutes(2));
 }
 
 /// Sunday 15 November 2026, 00:00 UTC: the day of the SRS's layout mock.
@@ -1858,8 +2027,8 @@ fn mail_and_settings(fakes: &Fakes) {
 
 const FIXED: [AppMenuItem; 4] = [
     AppMenuItem::AppInfo,
-    AppMenuItem::Uninstall,
     AppMenuItem::Hide,
+    AppMenuItem::Uninstall,
     AppMenuItem::EditApplications,
 ];
 
@@ -1917,15 +2086,15 @@ fn apps11_given_meegone_isnt_the_default_home_app_then_no_shortcuts_appear() {
     finger(&mut launcher, &mut clock, PointerKind::Up, 150.0, 300.0);
     launcher.dispatch(ShellIntent::Back);
 
-    // As the default home app, they follow the fixed items, and one launches.
+    // As the default home app, they come before the fixed items, and one launches (ADR 0047).
     *fakes.system.default_home.lock().unwrap() = true;
     *fakes.apps.shortcuts_allowed.lock().unwrap() = true;
     assert!(long_press_cell(&mut launcher, &mut clock, 0, 150.0, 300.0));
     let items = app_menu(&mut launcher);
-    assert_eq!(items[..4], FIXED);
-    assert_eq!(items[4..], [AppMenuItem::Shortcut(compose.clone())]);
+    assert_eq!(items[1..], FIXED);
+    assert_eq!(items[..1], [AppMenuItem::Shortcut(compose.clone())]);
     finger(&mut launcher, &mut clock, PointerKind::Up, 150.0, 300.0);
-    choose(&mut launcher, 4);
+    choose(&mut launcher, 0);
     assert_eq!(*fakes.apps.shortcuts_launched.lock().unwrap(), [compose]);
     assert_eq!(launcher.frame().apps.menu, None);
 }
@@ -1987,7 +2156,7 @@ fn apps13_uninstall_asks_the_system_and_the_app_leaves_only_when_the_system_remo
 
     long_press_cell(&mut launcher, &mut clock, 0, 150.0, 300.0);
     finger(&mut launcher, &mut clock, PointerKind::Up, 150.0, 300.0);
-    choose(&mut launcher, 1);
+    choose(&mut launcher, 2);
     assert_eq!(
         *fakes.apps.uninstall_requested.lock().unwrap(),
         [app_id("mail")]
@@ -2500,7 +2669,7 @@ fn fold04_a_tap_opens_a_folder_and_back_home_or_a_tap_outside_closes_it() {
 
 #[test]
 fn fold03_a_folders_new_name_survives_a_restart() {
-    // Issue #14: FOLD-03. The host asks for the name in a dialog.
+    // Issue #14: FOLD-03. The user types it in the open folder's title (ADR 0047).
     let fakes = Fakes::after_setup();
     let (mut launcher, _) = games_and_maps(&fakes);
     open_folder(&mut launcher, 0);
@@ -2540,6 +2709,88 @@ fn fold05_apps_move_within_a_folder_and_the_order_is_kept() {
     let mut restarted = Launcher::start(fakes.platform());
     open_folder(&mut restarted, 0);
     assert_eq!(in_folder(&restarted), ["Go", "Chess"]);
+}
+
+#[test]
+fn apps14_sort_a_to_z_then_undo_restores_the_order() {
+    // APPS-14: in edit mode, after the host's confirmation, folders come first, then the apps
+    // A–Z, inside folders too, and it is saved. Undo, on the message that says so, puts the
+    // order back, and that is saved too.
+    let fakes = Fakes::after_setup();
+    *fakes.apps.apps.lock().unwrap() = vec![
+        app("chess", "Chess"),
+        app("clock", "Clock"),
+        app("go", "Go"),
+        app("maps", "Maps"),
+    ];
+    saved_layout(
+        &fakes,
+        "app 0 maps maps.Main\nfolder 1 Games 2 0 go go.Main 0 chess chess.Main\n\
+         app 0 clock clock.Main\n",
+    );
+    let (mut launcher, mut clock) = on_a_phone(&fakes);
+    assert_eq!(grid(&launcher), ["Maps", "Games", "Clock"]);
+
+    // Outside edit mode there is nothing to sort from.
+    launcher.view().apps().sort();
+    assert_eq!(launcher.frame().apps.notices, 0);
+
+    long_press(&mut launcher, &mut clock, 500.0, 1500.0);
+    launcher.dispatch(ShellIntent::ChooseMenuItem(MenuItem::EditApplications));
+    launcher.view().apps().sort();
+    assert_eq!(launcher.frame().apps.notices, 1);
+    assert_eq!(launcher.view().apps().notice(), Some(&AppsNotice::Sorted));
+    assert_eq!(grid(&launcher), ["Games", "Clock", "Maps"]);
+    open_folder(&mut launcher, 0);
+    assert_eq!(in_folder(&launcher), ["Chess", "Go"]);
+    launcher.dispatch(ShellIntent::Back);
+    let sorted = Launcher::start(fakes.platform());
+    assert_eq!(grid(&sorted), ["Games", "Clock", "Maps"]);
+    drop(sorted);
+
+    launcher.view().apps().undo_sort();
+    launcher.frame();
+    assert_eq!(grid(&launcher), ["Maps", "Games", "Clock"]);
+    drop(launcher);
+    let mut restarted = Launcher::start(fakes.platform());
+    assert_eq!(grid(&restarted), ["Maps", "Games", "Clock"]);
+    open_folder(&mut restarted, 1);
+    assert_eq!(in_folder(&restarted), ["Go", "Chess"]);
+}
+
+#[test]
+fn fold07_two_games_make_a_games_folder() {
+    // FOLD-07: the folder is named after its apps' shared category until the user names it.
+    // Only the user's name is saved, so it follows the language and the folder's apps.
+    let fakes = Fakes::after_setup();
+    let game = |package, label| in_category(app(package, label), AppCategory::Game);
+    *fakes.apps.apps.lock().unwrap() = vec![
+        game("chess", "Chess"),
+        game("go", "Go"),
+        app("maps", "Maps"),
+    ];
+    let (mut launcher, mut clock) = on_a_phone(&fakes);
+    long_press(&mut launcher, &mut clock, 500.0, 1500.0);
+    launcher.dispatch(ShellIntent::ChooseMenuItem(MenuItem::EditApplications));
+
+    // A screen reader's "Make folder with Go", on Chess.
+    let revision = launcher.frame().apps.revision;
+    assert!(launcher.view().apps().grouped(revision, 0));
+    launcher.frame();
+    let folder = launcher.view().apps().cells(Surface::Grid).next().unwrap();
+    assert_eq!((folder.label, folder.category), ("", AppCategory::Game));
+
+    // Maps isn't a game: in with them, the folder is "Folder" again.
+    let revision = launcher.frame().apps.revision;
+    assert!(launcher.view().apps().moved(Surface::Grid, revision, 1, 0));
+    let revision = launcher.frame().apps.revision;
+    assert!(launcher.view().apps().grouped(revision, 0));
+    launcher.frame();
+    let folder = launcher.view().apps().cells(Surface::Grid).next().unwrap();
+    assert_eq!(
+        (folder.label, folder.category),
+        ("", AppCategory::Undefined)
+    );
 }
 
 #[test]
@@ -2902,6 +3153,26 @@ fn srch04_back_or_home_close_search_and_restore_the_grid_where_it_was() {
         come_to_rest(&mut launcher, &mut clock);
         assert_eq!(launcher.frame().search.reveal_px, 0);
     }
+}
+
+#[test]
+fn srch04_cancel_closes_search_and_restores_the_grid_where_it_was() {
+    // SRCH-04, ADR 0045: the field's Cancel, as Back does.
+    let fakes = Fakes::after_setup();
+    let (mut launcher, mut clock) = ready_to_search(&fakes);
+    launcher.view().apps().scrolled(Surface::Grid, 300.0);
+    launcher.view().apps().open_search();
+    type_in(&mut launcher, "ma");
+    come_to_rest(&mut launcher, &mut clock);
+
+    launcher.view().apps().search_cancelled();
+
+    let frame = launcher.frame();
+    assert!(!frame.search.open && !frame.search.results_shown);
+    assert_eq!(frame.apps.scroll_px, 300);
+    come_to_rest(&mut launcher, &mut clock);
+    assert_eq!(launcher.frame().search.reveal_px, 0);
+    assert_eq!(launcher.view().apps().query(), None);
 }
 
 #[test]
@@ -4082,6 +4353,26 @@ fn rec04_a_card_is_filled_with_its_apps_accent_and_says_when_it_was_used() {
 }
 
 #[test]
+fn rec04_ages_tick_while_recent_shows() {
+    // REC-04, ADR 0046: the age moves on with the clock, at the minute it changes, without
+    // reading the uses again.
+    let fakes = Fakes::after_setup();
+    let mut launcher = mail_in_recent(&fakes, &icon_of(0x1877F2));
+    assert_eq!(recent_cards(&mut launcher).1[0].1, Age::Minutes(1));
+    let due = launcher.frame().tick_in_ms.expect("a shown age ticks");
+    assert_eq!(due, 60_000);
+
+    *fakes.usage.uses.lock().unwrap() = vec![];
+    *fakes.system.now_ms.lock().unwrap() += due;
+    launcher.dispatch(ShellIntent::Tick);
+
+    assert_eq!(
+        recent_cards(&mut launcher).1,
+        [("Mail".to_owned(), Age::Minutes(2))]
+    );
+}
+
+#[test]
 fn rec09_recent_refreshes_when_it_becomes_visible() {
     // Issue #22: REC-09. Nothing polls: the cards change only when Recent comes into view.
     let fakes = Fakes::after_setup();
@@ -4465,12 +4756,13 @@ fn rec07_a_tap_on_empty_space_back_home_or_another_view_leaves_close_mode() {
     assert!(!launcher.shell().recent().state().close_mode);
     assert_eq!(*fakes.system.haptic_ticks.lock().unwrap(), 4);
 
-    // A card tapped in close mode opens nothing.
+    // A card tapped in close mode opens nothing, and leaves close mode as empty space does
+    // (ADR 0045).
     swipe(&mut launcher, &mut clock, 900.0, 300.0, 400, 100);
     long_press(&mut launcher, &mut clock, 540.0, 1200.0);
     let revision = recent_frame(&mut launcher).revision;
     assert!(launcher.view().recent().card_tapped(revision, 0, CARD));
-    launcher.frame();
+    assert!(!close_on(&mut launcher));
     assert!(fakes.apps.launched.lock().unwrap().is_empty());
 }
 
@@ -4512,6 +4804,28 @@ fn rec08_a_badge_removes_its_card_and_the_others_close_the_gap() {
         labels(&cards),
         ["mail", "music", "camera", "clock", "notes"]
     );
+}
+
+#[test]
+fn rec08_clear_all_reports_all() {
+    // REC-01, REC-08, ADR 0045: after Clear all the message says Recent was cleared and that no
+    // app was stopped; after a ✕, only that the card was removed.
+    let fakes = Fakes::after_setup();
+    let (mut launcher, mut clock) = six_on_recent(&fakes);
+    long_press(&mut launcher, &mut clock, 540.0, 1200.0);
+    let recent = recent_frame(&mut launcher);
+    assert!(launcher.view().recent().badge_tapped(recent.revision, 0));
+    let recent = recent_frame(&mut launcher);
+    assert_eq!(recent.removals, 1);
+    assert!(!recent.removed_all);
+
+    launcher.view().recent().clear_all_tapped();
+
+    let recent = recent_frame(&mut launcher);
+    assert_eq!(recent.removals, 2);
+    assert!(recent.removed_all);
+    assert!(!recent.close.on);
+    assert!(launcher.view().recent().cards().is_empty());
 }
 
 #[test]
@@ -5530,6 +5844,158 @@ fn ac01_given_a_fresh_install_on_wifi_when_every_setup_default_is_accepted_then_
 }
 
 #[test]
+fn onb01_run_setup_again_from_settings() {
+    // ADR 0047: Settings → About → Run setup again goes through setup as on a fresh install,
+    // with the image's step as the image is, and Back on Welcome leaves it.
+    let (mut launcher, _) = on_a_phone(&Fakes::after_setup());
+    launcher.dispatch(ShellIntent::Resumed);
+    launcher.dispatch(ShellIntent::OpenSettings);
+    let frame = launcher.frame();
+    assert_eq!(frame.setup, None);
+    assert!(frame.setup_again_offered);
+
+    launcher.view().settings().run_setup_again();
+    let frame = launcher.frame();
+    assert_eq!(
+        frame.setup.map(|setup| setup.step),
+        Some(SetupStep::Welcome)
+    );
+    assert!(!frame.settings_open, "everything closed under it");
+    assert!(!frame.setup_again_offered);
+
+    launcher.dispatch(ShellIntent::Back);
+    let frame = launcher.frame();
+    assert_eq!(frame.setup, None, "Back on Welcome leaves it");
+    assert_eq!(launcher.shell().state().current, HomeView::Applications);
+
+    launcher.view().settings().run_setup_again();
+    launcher.view().setup().continue_tapped();
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::DefaultHome);
+    let frame = launcher.frame();
+    assert_eq!(
+        frame.setup.map(|setup| setup.step),
+        Some(SetupStep::LockScreenImage)
+    );
+    assert_eq!(
+        frame.setup_image_switch,
+        Some(DailyImage::Off),
+        "the daily image is off, so its switch starts off"
+    );
+    launcher.view().setup().continue_tapped();
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::Notifications);
+    launcher.view().setup().not_now_tapped(AccessItem::Usage);
+    let frame = launcher.frame();
+    assert_eq!(frame.setup, None);
+    assert_eq!(frame.daily_image, Some(DailyImage::Off), "left as it was");
+    assert!(frame.setup_again_offered);
+}
+
+#[test]
+fn onb01_the_image_steps_clock_moves_on_with_each_minute() {
+    // ADR 0045: the preview shows the time as the lock screen would, and ticks only there.
+    let (fakes, shared, mut launcher) = fresh_install();
+    assert_eq!(
+        launcher.frame().tick_in_ms,
+        None,
+        "nothing ticks on Welcome"
+    );
+    launcher.view().setup().continue_tapped();
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::DefaultHome);
+    run_image_tasks(&shared, &mut launcher);
+    let frame = launcher.frame();
+    assert_eq!(frame.tick_in_ms, Some(60_000), "on the hour");
+    let clock = || launcher.view().image_setup().content().unwrap().clock;
+    assert_eq!(clock(), "8:00 AM");
+
+    *fakes.system.now_ms.lock().unwrap() += 60_000;
+    launcher.dispatch(ShellIntent::Tick);
+    let shown = launcher.frame().setup_image;
+    assert_ne!(shown, frame.setup_image, "the host reads the step again");
+    assert_eq!(
+        launcher.view().image_setup().content().unwrap().clock,
+        "8:01 AM"
+    );
+
+    launcher.view().setup().continue_tapped();
+    assert_eq!(
+        launcher.frame().tick_in_ms,
+        None,
+        "the access step has no clock"
+    );
+}
+
+#[test]
+fn onb01_setup_slides_between_its_steps_and_leaves_as_applications_comes_back() {
+    // ANIM-31, ANIM-32, ANIM-09, ADR 0045.
+    let (_, _, mut launcher) = fresh_install();
+    let mut clock = 0;
+    let frame = launcher.frame();
+    let path = frame.setup.unwrap().path;
+    assert_eq!(path.len(), 4);
+    assert_eq!(frame.setup_motion.track, 0);
+
+    launcher.view().setup().continue_tapped();
+    launcher.frame();
+    launcher.dispatch(ShellIntent::Frame(Duration::from_millis(clock)));
+    clock += 100;
+    launcher.dispatch(ShellIntent::Frame(Duration::from_millis(clock)));
+    let track = launcher.frame().setup_motion.track;
+    assert!(
+        track > 0 && track < 1000,
+        "part-way to the next step: {track}"
+    );
+    come_to_rest(&mut launcher, &mut clock);
+    assert_eq!(launcher.frame().setup_motion.track, 1000);
+
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::DefaultHome);
+    launcher.view().setup().continue_tapped();
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::Notifications);
+    launcher.view().setup().not_now_tapped(AccessItem::Usage);
+    let frame = launcher.frame();
+    assert_eq!(frame.setup, None);
+    assert_eq!(frame.setup_finishes, 1);
+    assert_eq!(
+        frame.setup_motion.leaving,
+        Some(1000),
+        "it leaves from where it was"
+    );
+    assert!(frame.animating);
+    clock += 16;
+    launcher.dispatch(ShellIntent::Frame(Duration::from_millis(clock)));
+    clock += 100;
+    launcher.dispatch(ShellIntent::Frame(Duration::from_millis(clock)));
+    let frame = launcher.frame();
+    let alpha = frame.setup_motion.leaving.unwrap();
+    assert!(alpha < 1000 && alpha > 0);
+    assert!(frame.setup_motion.scale > 1000);
+    assert!(
+        frame.content_scale < 10_000,
+        "Applications comes back as from an app"
+    );
+
+    come_to_rest(&mut launcher, &mut clock);
+    let frame = launcher.frame();
+    assert_eq!(frame.setup_motion.leaving, None);
+    assert_eq!(frame.content_scale, 10_000);
+    assert_eq!(launcher.shell().state().current, HomeView::Applications);
+}
+
+#[test]
 fn onb01_setup_is_welcome_the_default_home_app_the_lock_screen_image_and_access_without_a_theme_question()
  {
     // Issue #35: ONB-01, ONB-05. At most four screens; System applies by default.
@@ -6181,4 +6647,96 @@ fn srs7_6_given_the_daily_check_panics_for_3_days_then_settings_says_daily_image
     assert_eq!(launcher.shell().lockimage().health(), Health::Ready);
     assert_eq!(*fakes.wallpaper.lock_screen_images_set.lock().unwrap(), 0);
     applications_launch(&fakes, &mut launcher, "mail");
+}
+
+#[test]
+fn ac18_with_animations_removed_what_comes_and_goes_and_setups_track_are_instant() {
+    // ADR 0045: ANIM-05, A11Y-07, AC-18. Each thing that comes and goes over the home views is
+    // all the way in, or gone, in the frame it changes, and so are setup's track and its leaving
+    // (ANIM-25 to ANIM-32).
+    let fakes = animations_removed();
+    let (mut launcher, mut clock) = on_a_phone(&fakes);
+    launcher.dispatch(ShellIntent::Resumed);
+
+    // The home menu (ANIM-25).
+    long_press(&mut launcher, &mut clock, 500.0, 1500.0);
+    let frame = launcher.frame();
+    assert_eq!(
+        (frame.presences.menu, frame.presences.menu_scale),
+        (10_000, 10_000)
+    );
+    assert!(at_rest(&mut launcher));
+    launcher.dispatch(ShellIntent::Back);
+    assert_eq!(launcher.frame().presences.menu, 0);
+    assert!(at_rest(&mut launcher));
+
+    // Settings (ANIM-26), and a dialog over it with its scrim (ANIM-27).
+    launcher.dispatch(ShellIntent::OpenSettings);
+    assert_eq!(launcher.frame().presences.settings, 10_000);
+    assert!(at_rest(&mut launcher));
+    launcher.dispatch(ShellIntent::DialogShown(true));
+    let frame = launcher.frame();
+    assert_eq!(
+        (
+            frame.presences.dialog,
+            frame.presences.dialog_scrim,
+            frame.presences.dialog_scale
+        ),
+        (10_000, 10_000, 10_000)
+    );
+    assert!(at_rest(&mut launcher));
+    launcher.dispatch(ShellIntent::DialogShown(false));
+    let frame = launcher.frame();
+    assert_eq!(
+        (frame.presences.dialog, frame.presences.dialog_scrim),
+        (0, 0)
+    );
+    launcher.dispatch(ShellIntent::Back);
+    assert_eq!(launcher.frame().presences.settings, 0);
+    assert!(at_rest(&mut launcher));
+
+    // A brief message (ANIM-28).
+    launcher.dispatch(ShellIntent::ToastShown(true));
+    assert_eq!(launcher.frame().presences.toast, 10_000);
+    assert!(at_rest(&mut launcher));
+    launcher.dispatch(ShellIntent::ToastShown(false));
+    assert_eq!(launcher.frame().presences.toast, 0);
+    assert!(at_rest(&mut launcher));
+
+    // Edit mode's pills (ANIM-29).
+    long_press(&mut launcher, &mut clock, 500.0, 1500.0);
+    launcher.dispatch(ShellIntent::ChooseMenuItem(MenuItem::EditApplications));
+    assert_eq!(launcher.frame().presences.edit_pills, 10_000);
+    assert!(at_rest(&mut launcher));
+    launcher.dispatch(ShellIntent::Back);
+    assert_eq!(launcher.frame().presences.edit_pills, 0);
+    assert!(at_rest(&mut launcher));
+
+    // Setup run again: its track moves at once (ANIM-31), and it is gone at once (ANIM-32).
+    launcher.dispatch(ShellIntent::OpenSettings);
+    launcher.view().settings().run_setup_again();
+    let frame = launcher.frame();
+    assert_eq!(frame.setup_motion.track, 0);
+    assert!(at_rest(&mut launcher));
+    let finishes = frame.setup_finishes;
+    launcher.view().setup().continue_tapped();
+    assert_eq!(launcher.frame().setup_motion.track, 1000);
+    assert!(at_rest(&mut launcher));
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::DefaultHome);
+    assert_eq!(launcher.frame().setup_motion.track, 2000);
+    assert!(at_rest(&mut launcher));
+    launcher.view().setup().continue_tapped();
+    launcher
+        .view()
+        .setup()
+        .not_now_tapped(AccessItem::Notifications);
+    launcher.view().setup().not_now_tapped(AccessItem::Usage);
+    let frame = launcher.frame();
+    assert_eq!(frame.setup, None);
+    assert_eq!(frame.setup_motion.leaving, None);
+    assert_eq!(frame.setup_finishes, finishes + 1);
+    assert!(at_rest(&mut launcher));
 }

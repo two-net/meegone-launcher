@@ -21,7 +21,7 @@ final class Themed {
 
     /**
      * A text field's cursor, selection handles and selection highlight, in the accent: the
-     * search field (SRCH-01) and the folder rename dialog's (FOLD-03).
+     * search field (SRCH-01), a folder's name (FOLD-03) and a dialog's field.
      */
     static void textField(TextView field, int accent) {
         float density = field.getResources().getDisplayMetrics().density;

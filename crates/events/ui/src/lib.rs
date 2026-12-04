@@ -13,6 +13,8 @@ use std::cell::RefCell;
 use std::fmt;
 use std::sync::Arc;
 
+pub use meegone_core_ui::Age;
+use meegone_core_ui::tokens::ink_on;
 use meegone_core_ui::{Dispatch, Rgb, Slot, Tokens, View};
 pub use meegone_events_state::EventsHeader;
 use meegone_events_state::{
@@ -57,15 +59,25 @@ pub struct EventsRow {
     /// In a work profile, so screen readers say so (APPS-20, A11Y-01).
     pub work: bool,
     /// The marker's colour: the app's accent as this theme draws it, at 3:1 or more against the
-    /// background, or the secondary text colour for an app with no icon in the grid (EVT-09,
-    /// THEME-07).
+    /// surface its card sits on, or the secondary text colour for an app with no icon in the
+    /// grid (EVT-09, THEME-07, ADR 0045).
     pub accent: Rgb,
+    /// The app's name as the card's first line draws it: its accent at 4.5:1 or more on the
+    /// surface, or the secondary text colour for an app with no icon in the grid (A11Y-03).
+    pub label_colour: Rgb,
     /// How many notifications the group holds; 1 for a notification's row.
     pub count: usize,
+    /// The count's digits on the marker's colour: black or white, whichever reads (A11Y-03).
+    pub count_ink: Rgb,
     /// What the row says, which the host shows in at most two lines: a group's newest
     /// notification's title and text, empty while it is expanded, or the notification's own.
     pub title: String,
     pub text: String,
+    /// How long ago its newest notification, or the notification, was posted (EVT-04).
+    pub age: Age,
+    /// The titles of the actions offered under it, in order (EVT-14, ADR 0046): only on a row
+    /// that stands for one notification, a notification's row or a group of one's.
+    pub actions: Vec<String>,
 }
 
 impl fmt::Debug for EventsRow {
@@ -80,9 +92,13 @@ impl fmt::Debug for EventsRow {
             .field("label", &self.label)
             .field("work", &self.work)
             .field("accent", &self.accent)
+            .field("label_colour", &self.label_colour)
             .field("count", &self.count)
+            .field("count_ink", &self.count_ink)
+            .field("age", &self.age)
             .field("title", &"<redacted>")
             .field("text", &"<redacted>")
+            .field("actions", &self.actions.len())
             .finish()
     }
 }
@@ -106,6 +122,8 @@ struct Told {
     expanded: Option<GroupId>,
     access: Access,
     tokens: Option<Tokens>,
+    /// The time the rows' ages were counted at.
+    now_ms: u64,
     mode: EventsListMode,
     rows: Vec<EventsRow>,
     keys: Vec<RowKey>,
@@ -139,6 +157,7 @@ impl EventsView {
                 groups: Arc::new([]),
                 expanded: None,
                 access: Access::Missing,
+                now_ms: 0,
                 tokens: None,
                 mode: EventsListMode::Explainer,
                 rows: Vec::new(),
@@ -177,9 +196,11 @@ impl EventsView {
             && told.expanded == state.expanded
             && told.access == state.access
             && told.tokens.as_ref() == Some(tokens)
+            && told.now_ms == state.now_ms
         {
             return told.revision;
         }
+        told.now_ms = state.now_ms;
         told.groups = Arc::clone(&state.groups);
         told.expanded = state.expanded.clone();
         told.access = state.access;
@@ -194,7 +215,7 @@ impl EventsView {
         let rows: Vec<EventsRow> = rows_kept(&told.read.borrow(), &keys)
             .into_iter()
             .zip(&list)
-            .map(|(from, list_row)| row(from, list_row, tokens))
+            .map(|(from, list_row)| row(from, list_row, tokens, state.now_ms))
             .collect();
         if mode != told.mode || rows != told.rows {
             told.revision = told.revision.wrapping_add(1);
@@ -263,6 +284,26 @@ impl EventsView {
         true
     }
 
+    /// Action `action` of row `index` of the rows at `revision` was tapped, and its pill is at
+    /// `from` on the screen (EVT-14). Returns whether it does anything: not when the rows
+    /// changed since the host drew them, or the row offers no such action.
+    pub fn action_tapped(&self, revision: u32, index: usize, action: usize, from: Rect) -> bool {
+        let Some(row) = self.row_target(revision, index) else {
+            return false;
+        };
+        if self
+            .told
+            .rows
+            .get(index)
+            .is_none_or(|drawn| action >= drawn.actions.len())
+        {
+            return false;
+        }
+        let from = (!from.is_empty()).then_some(from);
+        self.dispatch.send(EventsIntent::Act { row, action, from });
+        true
+    }
+
     /// An item of the open menu was chosen (EVT-08). One it doesn't offer does nothing.
     pub fn menu_item_chosen(&self, item: NotificationMenuItem) {
         self.dispatch.send(EventsIntent::ChooseMenuItem(item));
@@ -290,7 +331,7 @@ impl EventsView {
 }
 
 /// `list_row`'s row, which was at `from` in the rows the host last read.
-fn row(from: Option<usize>, list_row: &ListRow<'_>, tokens: &Tokens) -> EventsRow {
+fn row(from: Option<usize>, list_row: &ListRow<'_>, tokens: &Tokens, now_ms: u64) -> EventsRow {
     let group = list_row.group;
     // A group's row says what its newest notification says, unless its notifications show
     // below it.
@@ -299,6 +340,14 @@ fn row(from: Option<usize>, list_row: &ListRow<'_>, tokens: &Tokens) -> EventsRo
         None if list_row.expanded => (group.count(), None),
         None => (group.count(), Some(group.latest())),
     };
+    // A row that stands for one notification offers its actions (EVT-14).
+    let acting_on = list_row
+        .notification
+        .or_else(|| (group.count() == 1).then(|| group.latest()));
+    let accent = group
+        .app
+        .as_ref()
+        .map_or(tokens.text_secondary, |app| tokens.app_marker(app.accent));
     EventsRow {
         from,
         notification: list_row.notification.is_some(),
@@ -308,13 +357,22 @@ fn row(from: Option<usize>, list_row: &ListRow<'_>, tokens: &Tokens) -> EventsRo
         activity: group.app.as_ref().map(|app| app.id.activity.clone()),
         label: group.label.clone(),
         work: group.work,
-        accent: group
-            .app
-            .as_ref()
-            .map_or(tokens.text_secondary, |app| tokens.app_accent(app.accent)),
+        accent,
+        label_colour: group.app.as_ref().map_or(tokens.text_secondary, |app| {
+            tokens.app_accent_text(app.accent)
+        }),
         count,
+        count_ink: ink_on(accent),
         title: said.map(|n| n.title.clone()).unwrap_or_default(),
         text: said.map(|n| n.text.clone()).unwrap_or_default(),
+        age: Age::between(
+            list_row
+                .notification
+                .unwrap_or_else(|| group.latest())
+                .posted_at_ms,
+            now_ms,
+        ),
+        actions: acting_on.map(|n| n.actions.clone()).unwrap_or_default(),
     }
 }
 

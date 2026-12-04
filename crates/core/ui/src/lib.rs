@@ -10,7 +10,7 @@ mod view;
 pub use tokens::{Tokens, tokens};
 pub use view::{Dispatch, Latest, Slot, View};
 
-pub use meegone_core_state::Rgb;
+pub use meegone_core_state::{Age, Rgb};
 
 /// The motion specifications live in the shared core state, which moving elements need (ADR 0006).
 pub use meegone_core_state::motion;

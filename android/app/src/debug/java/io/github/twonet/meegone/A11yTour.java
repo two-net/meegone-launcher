@@ -200,7 +200,7 @@ final class A11yTour {
             folder.performClick();
             settle(() -> check("Folder", () -> {
                 views.auditFolderName().performClick();
-                settle(() -> check("Rename dialog", () -> closeAll(next)));
+                settle(() -> check("Folder, naming", () -> closeAll(next)));
             }));
         });
         steps.add(next -> {
@@ -249,7 +249,7 @@ final class A11yTour {
             });
         });
         steps.add(pages("Settings", MAX_PAGES));
-        steps.add(dialog("Region dialog", R.string.image_region));
+        steps.add(dialog("Region list", R.string.image_region));
         steps.add(dialog("Licences dialog", R.string.about_licences));
         steps.add(dialog("Reset launcher dialog", R.string.reset_launcher));
         steps.add(this::closeAll);
@@ -404,7 +404,7 @@ final class A11yTour {
             theme = "Dark";
             views.auditSetTheme(DARK);
             settle(() -> check(screen, () -> {
-                if (step == SetupScreens.LOCK_SCREEN_IMAGE) {
+                if (step == SetupTrack.LOCK_SCREEN_IMAGE) {
                     List<View> on = new ArrayList<>();
                     A11yAudit.each(activity.getWindow().getDecorView(),
                             view -> view instanceof CompoundButton && view.isShown()
@@ -414,7 +414,8 @@ final class A11yTour {
                         toggle.performClick();
                     }
                 }
-                boolean answered = click(R.string.setup_not_now) || click(R.string.setup_continue);
+                boolean answered = click(R.string.setup_not_now) || click(R.string.setup_continue)
+                        || click(R.string.setup_get_started);
                 if (!answered) {
                     skip(screen, "no answer to give");
                     next.run();
@@ -438,6 +439,7 @@ final class A11yTour {
                 if (shown != null) {
                     shown.cancel();
                 }
+                views.auditDismissPopup();
                 settle(next);
             }));
         };
@@ -470,13 +472,20 @@ final class A11yTour {
         });
     }
 
-    /** Checks what shows: the dialog over the home views if there is one, or the home views. */
+    /**
+     * Checks what shows: the dialog or the dropping list over the home views if there is one,
+     * or the home views.
+     */
     private void check(String screen, Runnable next) {
         screens++;
         AlertDialog dialog = views.auditDialog();
+        View popup = views.auditPopup();
         if (dialog != null && dialog.isShowing() && dialog.getWindow() != null) {
             audit.check(dialog.getWindow(), dialog.getWindow().getDecorView(), true, screen,
                     theme, next);
+        } else if (popup != null) {
+            // A popup has no window of its own to copy, so it is drawn, as a dialog is.
+            audit.check(null, popup, true, screen, theme, next);
         } else {
             audit.check(activity.getWindow(), activity.getWindow().getDecorView(), false,
                     views.auditFocusLayers(), screen, theme, next);

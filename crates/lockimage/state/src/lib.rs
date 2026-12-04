@@ -100,6 +100,9 @@ pub struct ImageSetup {
     pub today: Option<TodayEntry>,
     /// Whether today's image is being read.
     pub loading: bool,
+    /// The time, as the device writes it, over the preview as on a lock screen, such as
+    /// "07:00"; it moves on each minute (ADR 0045).
+    pub clock: String,
 }
 
 /// Today's image as setup's lock-screen image step shows it (ONB-01).
@@ -214,12 +217,18 @@ pub enum LockImageIntent {
     /// Opens Settings at its Lock-screen image group, from the details screen (WALL-15).
     /// Settings covers the home views, so the shell opens it (ADR 0031); the holder ignores it.
     OpenSettings,
-    /// Setup has reached its lock-screen image step (ONB-01): the step's switch starts on, and
-    /// today's image is read on the job's thread, for the region in use. Nothing is saved or
-    /// scheduled, while the daily image may still be off (WALL-02). The shell sends it.
-    OpenSetup,
+    /// Setup has reached its lock-screen image step (ONB-01): the step's switch starts on, or,
+    /// in setup run `again` from Settings, as the daily image is (ADR 0047), and today's image
+    /// is read on the job's thread, for the region in use. Nothing is saved or scheduled, while
+    /// the daily image may still be off (WALL-02). The shell sends it.
+    OpenSetup {
+        again: bool,
+    },
     /// The step's switch: only the step changes, nothing is saved (WALL-02).
     SetupSwitched(bool),
+    /// A minute turned while setup's step shows: the clock over its preview says the new time
+    /// (ADR 0045). The shell sends it with the tick.
+    ClockTick,
     /// Continue on the step: the daily image is turned on, if the switch is on, and today's
     /// check runs at once on the job's thread, within its rules, so the image is on the lock
     /// screen within a minute on Wi-Fi (ONB-03, WALL-04). With the switch off, the daily image
@@ -455,17 +464,30 @@ impl LockImageHolder {
         }
     }
 
-    /// Setup has reached its step: a switch that starts on, kept if the user comes back to the
-    /// step, and today's image (ONB-01, WALL-02).
-    fn open_setup(&mut self) {
+    /// Setup has reached its step: a switch that starts on, or as the daily image is when setup
+    /// runs again, kept if the user comes back to the step, and today's image (ONB-01, WALL-02,
+    /// ADR 0047).
+    fn open_setup(&mut self, again: bool) {
         if self.state.setup.is_none() {
             self.state.setup = Some(ImageSetup {
-                on: true,
+                on: !again || self.state.status == ImageStatus::On,
                 today: None,
                 loading: false,
+                clock: String::new(),
             });
         }
+        self.tick_clock();
         self.read_today();
+    }
+
+    /// The step's clock says the time now.
+    fn tick_clock(&mut self) {
+        let now = self
+            .system
+            .format_time(self.system.now_ms(), TimeStyle::Time);
+        if let Some(setup) = &mut self.state.setup {
+            setup.clock = now;
+        }
     }
 
     fn setup_switched(&mut self, on: bool) {
@@ -640,8 +662,9 @@ impl StateHolder for LockImageHolder {
             LockImageIntent::Browse => self.browse(),
             LockImageIntent::Pin(id) => self.pin(id),
             LockImageIntent::Reset => self.reset(),
-            LockImageIntent::OpenSetup => self.open_setup(),
+            LockImageIntent::OpenSetup { again } => self.open_setup(again),
             LockImageIntent::SetupSwitched(on) => self.setup_switched(on),
+            LockImageIntent::ClockTick => self.tick_clock(),
             LockImageIntent::ConfirmSetup => self.confirm_setup(),
             LockImageIntent::OpenDetails
             | LockImageIntent::OpenSettings
@@ -1675,7 +1698,7 @@ mod tests {
             ..
         } = setup();
 
-        holder.handle(LockImageIntent::OpenSetup);
+        holder.handle(LockImageIntent::OpenSetup { again: false });
         holder.handle(LockImageIntent::SetupSwitched(false));
         holder.handle(LockImageIntent::SetupSwitched(true));
 
@@ -1691,11 +1714,29 @@ mod tests {
     }
 
     #[test]
+    fn setup_run_again_starts_its_switch_as_the_daily_image_is() {
+        // ADR 0047: a rerun doesn't suggest turning back on what the user turned off.
+        let mut off = setup();
+        off.holder
+            .handle(LockImageIntent::OpenSetup { again: true });
+        assert!(!off.holder.state().setup.clone().unwrap().on);
+
+        let mut on = setup();
+        on.holder.handle(LockImageIntent::SetEnabled(true));
+        on.holder.handle(LockImageIntent::OpenSetup { again: true });
+        assert!(on.holder.state().setup.clone().unwrap().on);
+        on.holder.handle(LockImageIntent::ConfirmSetup);
+        assert!(on.settings.get().image.enabled, "Continue keeps it on");
+    }
+
+    #[test]
     fn setups_step_shows_todays_image_once_read() {
         // ONB-01, LEGAL-03
         let mut setup = setup();
         todays_image_served(&setup, "puffins");
-        setup.holder.handle(LockImageIntent::OpenSetup);
+        setup
+            .holder
+            .handle(LockImageIntent::OpenSetup { again: false });
 
         run_tasks(&mut setup);
 
@@ -1714,7 +1755,9 @@ mod tests {
         // ONB-01, WALL-05
         let mut setup = setup();
         todays_image_served(&setup, "puffins");
-        setup.holder.handle(LockImageIntent::OpenSetup);
+        setup
+            .holder
+            .handle(LockImageIntent::OpenSetup { again: false });
         run_tasks(&mut setup);
 
         setup
@@ -1733,7 +1776,9 @@ mod tests {
         // ONB-03, WALL-02: Continue is the confirmation; the check runs within its rules.
         let mut setup = setup();
         todays_image_served(&setup, "puffins");
-        setup.holder.handle(LockImageIntent::OpenSetup);
+        setup
+            .holder
+            .handle(LockImageIntent::OpenSetup { again: false });
         run_tasks(&mut setup);
 
         setup.holder.handle(LockImageIntent::ConfirmSetup);
@@ -1762,7 +1807,7 @@ mod tests {
             mut holder,
             ..
         } = setup();
-        holder.handle(LockImageIntent::OpenSetup);
+        holder.handle(LockImageIntent::OpenSetup { again: false });
         holder.handle(LockImageIntent::SetupSwitched(false));
 
         holder.handle(LockImageIntent::ConfirmSetup);
@@ -1788,7 +1833,7 @@ mod tests {
         *fakes.wallpaper.unsupported.lock().unwrap() = Some(Problem::WallpaperNotAllowed);
         holder.handle(LockImageIntent::Refresh);
 
-        holder.handle(LockImageIntent::OpenSetup);
+        holder.handle(LockImageIntent::OpenSetup { again: false });
         assert!(memory.tasks.pending().is_empty());
         holder.handle(LockImageIntent::ConfirmSetup);
 

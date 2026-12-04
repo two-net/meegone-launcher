@@ -66,8 +66,30 @@
          Settings (APPS-19). -->
     <string name="menu_hide">Hide</string>
 
+    <!-- The Back button at the top of Settings and the screens that slide over the home views,
+         read by screen readers (ADR 0045). -->
+    <string name="navigate_back">Back</string>
+    <!-- Read by screen readers as a brief message that offers an action shows: %1$s is the
+         message, such as "Apps sorted A–Z", and %2$s the action, such as "Undo" (ANIM-28). -->
+    <string name="message_with_action">%1$s. %2$s</string>
+
     <!-- Edit mode in Applications (APPS-12). The button that ends it. -->
     <string name="edit_done">Done</string>
+    <!-- Edit mode's button beside Done that puts the apps in alphabetical order (APPS-14). -->
+    <string name="sort_a_to_z">Sort A–Z</string>
+    <!-- The dialog that asks before sorting (APPS-14): its title, what it does, and the
+         button that sorts. -->
+    <string name="sort_a_to_z_title">Sort apps A–Z?</string>
+    <string name="sort_a_to_z_message">Folders come first, then apps in alphabetical order. Apps in folders are sorted too. You can undo this for a few seconds.</string>
+    <string name="sort_a_to_z_confirm">Sort</string>
+    <!-- The brief message after sorting (APPS-14), whose button puts the order back. -->
+    <string name="apps_sorted">Apps sorted A–Z</string>
+    <string name="action_undo">Undo</string>
+    <!-- The brief message when sorting finds the apps in order already (APPS-14). -->
+    <string name="apps_already_sorted">Apps are already in A–Z order</string>
+    <!-- The brief message after "Move out of folder" in an app's menu put the app at the end of
+         the grid (FOLD-05). %1$s is the app's name. -->
+    <string name="app_moved_to_end">%1$s moved to the end</string>
     <!-- Read by screen readers when edit mode starts (A11Y-08). -->
     <string name="edit_mode">Edit mode</string>
     <!-- The name of an app's ✕ in edit mode, which asks the system to uninstall it (APPS-13,
@@ -95,9 +117,20 @@
     <!-- The open folder's title for screen readers, e.g. "Folder: Games" (A11Y-08). %1$s is its
          name. -->
     <string name="folder_pane">Folder: %1$s</string>
-    <!-- An item of a folder's long-press menu, and the dialog it opens (FOLD-03). -->
+    <!-- An item of a folder's long-press menu, which opens it with its name ready to type
+         (FOLD-03). -->
     <string name="menu_rename_folder">Rename folder</string>
-    <string name="folder_name">Folder name</string>
+    <!-- A folder's name until the user gives it one, when its apps share a category in the
+         system's list (FOLD-07), as app stores name them. -->
+    <string name="folder_category_game">Games</string>
+    <string name="folder_category_audio">Music &amp; audio</string>
+    <string name="folder_category_video">Video</string>
+    <string name="folder_category_image">Photos</string>
+    <string name="folder_category_social">Social</string>
+    <string name="folder_category_news">News</string>
+    <string name="folder_category_maps">Maps</string>
+    <string name="folder_category_productivity">Productivity</string>
+    <string name="folder_category_accessibility">Accessibility</string>
     <!-- Screen-reader actions in edit mode that make a folder of an app and the next one, or put
          it into the next folder, instead of dragging (A11Y-05). %1$s is the next cell's name. -->
     <string name="action_make_folder">Make folder with %1$s</string>
@@ -111,6 +144,8 @@
     <!-- App search in Applications (SRCH-01 to SRCH-05). The field's hint, and the
          screen-reader action and pane title that open it without pulling it down (A11Y-05). -->
     <string name="search_hint">Search apps</string>
+    <!-- The button at the end of the search field that closes search (SRCH-04). -->
+    <string name="search_cancel">Cancel</string>
     <string name="search_action">Search apps</string>
     <!-- Shown, and read by screen readers, when no app's name matches what was typed
          (SRCH-05). -->
@@ -166,6 +201,8 @@
     <!-- Settings → Home → Wrap-around: swiping past Recent comes back round to Events, and past
          Events to Recent (HOME-04). -->
     <string name="wrap_around">Wrap-around</string>
+    <!-- Settings → Home: the line below Wrap-around saying what it does (HOME-04, ADR 0045). -->
+    <string name="wrap_around_summary">Swipe past Recent to reach Events</string>
 
     <!-- The Events header's alarm row: when the next alarm rings, e.g. "Alarm 07:00", or
          "Alarm Wed 07:00" when it is more than a day away (EVT-02). %1$s is the time, in the
@@ -178,7 +215,10 @@
          is read and why (EVT-03, ONB-02), and the button that opens the system's
          notification-access screen. -->
     <string name="events_access_explainer">MeeGone reads your notifications only to list them here, and they never leave this phone.</string>
-    <string name="events_access_allow">Allow</string>
+    <string name="events_access_allow">Allow notification access</string>
+    <!-- The heading of Events' card while MeeGone has no notification access (EVT-03,
+         ADR 0045). -->
+    <string name="events_access_title">See your notifications here</string>
     <!-- The heading over Events' notifications, drawn in capitals (EVT-04, SRS 5.2). -->
     <string name="events_notifications">Notifications</string>
     <!-- Events with nothing to show (EVT-11). -->
@@ -200,6 +240,10 @@
         <item quantity="one">%1$s, %2$d notification</item>
         <item quantity="other">%1$s, %2$d notifications</item>
     </plurals>
+    <!-- What screen readers read for an Events row, then how long ago its newest notification
+         was posted (EVT-04, A11Y-01), e.g. "Messages, 3 notifications: Anna, See you at eight,
+         5 minutes ago". %1$s is what the row says, %2$s how long ago, in words. -->
+    <string name="events_row_age">%1$s, %2$s</string>
     <!-- Whether a group of several shows its notifications, as screen readers say it (EVT-06,
          A11Y-01). -->
     <string name="events_expanded">Expanded</string>
@@ -280,7 +324,11 @@
     <string name="image_more_info">More info</string>
     <!-- The image details screen: opens Settings at its Lock-screen image group (WALL-15). -->
     <string name="image_open_settings">Settings</string>
-    <!-- The image details screen's row that opens the past week's images, and that screen's
+    <!-- The note at the foot of the image details screen, saying what MeeGone does with the
+         image (WALL-15, ADR 0045). It must not name the image's source: the attribution above
+         does (LEGAL-03). -->
+    <string name="image_details_note">MeeGone sets this image as your lock-screen wallpaper. The lock screen itself stays the system\'s, and nothing about it leaves this phone.</string>
+    <!-- The image details screen's pill that opens the past week's images, and that screen's
          name and title (WALL-17). -->
     <string name="image_past_week">Past week</string>
     <!-- Settings → Lock-screen image: the same, while the daily image is on (WALL-17). -->
@@ -314,12 +362,14 @@
          read and why (REC-02, ONB-02), and the button that opens the system's usage-access
          screen. -->
     <string name="recent_access_explainer">MeeGone reads which apps you used recently only to show them here, and that never leaves this phone.</string>
-    <string name="recent_access_allow">Allow</string>
+    <string name="recent_access_allow">Allow usage access</string>
+    <!-- The heading of Recent's card while MeeGone has no usage access (REC-02, ADR 0045). -->
+    <string name="recent_access_title">See your recent apps here</string>
     <!-- Recent with usage access and no app used lately (REC-10). -->
     <string name="recent_empty">No recent apps</string>
-    <!-- How long ago an app was last used, below its label on its Recent card (REC-04). It
-         never says the app is running or closed (REC-01). %d is how many minutes, hours or
-         days. -->
+    <!-- How long ago an app was last used, below its label on its Recent card (REC-04), or a
+         notification was posted, on its row in Events (EVT-04). It never says an app is running
+         or closed (REC-01). %d is how many minutes, hours or days. -->
     <string name="recent_just_now">Just now</string>
     <plurals name="recent_minutes_ago">
         <item quantity="one">%d min ago</item>
@@ -361,9 +411,12 @@
          apps are closed (REC-01, REC-08). -->
     <string name="recent_clear_all">Clear all</string>
     <string name="recent_clear_all_description">Remove all apps from Recent</string>
-    <!-- Shown briefly once cards are removed from Recent by their ✕ or Clear all (REC-08). The
-         apps keep running. -->
+    <!-- Shown briefly once cards are removed from Recent by their ✕ (REC-08). The apps keep
+         running. -->
     <string name="recent_removed">Removed from Recent</string>
+    <!-- Shown briefly, and read by screen readers, once Clear all has removed every card from
+         Recent (REC-01, REC-08). It must say that no app was stopped: they keep running. -->
+    <string name="recent_cleared">Recent cleared. No app was stopped.</string>
     <!-- Read by screen readers once one card is removed from Recent (A11Y-08). %1$s is the
          app's name. -->
     <string name="recent_removed_app">%1$s removed from Recent</string>
@@ -419,6 +472,9 @@
     <string name="about_licences">Open-source licences</string>
     <!-- At the top of the licences, before their full texts. -->
     <string name="licences_intro">MeeGone includes the Rust standard library and the crates it is built with, by the Rust Project Developers and others, under the MIT licence or the Apache License 2.0, at your option. Its Unicode tables are © Unicode, Inc., under the Unicode License v3. The full licences follow.</string>
+    <!-- Settings → About: starts first-run setup again, from Welcome (ADR 0047). Back on Welcome
+         leaves it. -->
+    <string name="run_setup_again">Run setup again</string>
     <!-- Settings → About → Reset launcher, and the question it asks first (SET-06). -->
     <string name="reset_launcher">Reset launcher</string>
     <string name="reset_launcher_title">Reset launcher?</string>
@@ -426,6 +482,28 @@
     <string name="reset_launcher_confirm">Reset</string>
     <!-- Shown briefly once the launcher has been reset. -->
     <string name="launcher_reset">Launcher reset</string>
+    <!-- Setup's wordmark on Welcome: MeeGone's name, with the part in <b> drawn heavier and in
+         MeeGone's colours (ADR 0045). Keep the name as it is, or write it in your script's
+         letters if it needs them, and keep <b> around its second part. -->
+    <string name="setup_wordmark">Mee<b>Gone</b></string>
+    <!-- Welcome, below the wordmark: MeeGone in one line, its three views and the swipe between
+         them (ADR 0045). -->
+    <string name="setup_lead">Three views. One swipe.</string>
+    <!-- Welcome's button, which goes on to the next step of setup (ONB-01, ADR 0045). -->
+    <string name="setup_get_started">Get started</string>
+    <!-- Setup's default-home step: opens the system's dialog for making MeeGone the default home
+         app (HOME-01, ADR 0045). -->
+    <string name="setup_make_default">Set as default home app</string>
+    <!-- What screen readers announce as a step of setup shows: its name, then its place, such
+         as "Welcome to MeeGone. Step 1 of 4" (A11Y-08, ADR 0045). %1$s is the step's name, %2$d
+         its place and %3$d how many steps there are. -->
+    <string name="setup_step_pane">%1$s. Step %2$d of %3$d</string>
+    <!-- Setup's access step: an access the user has allowed, in place of its buttons
+         (ONB-02, ADR 0045). -->
+    <string name="setup_allowed">Allowed</string>
+    <!-- The brief message once setup has finished, saying where the other two views are
+         (ONB-01, ADR 0045). -->
+    <string name="setup_finished_hint">Swipe sideways to see Events and Recent</string>
     <!-- First-run setup (ONB-01, ADR 0036): at most four screens, which cover the home views
          until it is finished. It never asks about the theme (ONB-05). -->
     <string name="setup_welcome_title">Welcome to MeeGone</string>
@@ -494,6 +572,9 @@
     <string name="problem_app_info_unavailable">App info can\'t open right now</string>
     <!-- Neither a notification nor its app could open (EVT-06). -->
     <string name="problem_notification_unavailable">This notification can\'t open right now</string>
+    <!-- A notification's action, such as Mark as read, couldn't run: the app withdrew it
+         (EVT-14). -->
+    <string name="problem_notification_action_unavailable">That action isn\'t available any more</string>
     <!-- The system refused to remove notifications (EVT-07, EVT-08). -->
     <string name="problem_notifications_dismiss_unavailable">Notifications can\'t be cleared right now</string>
     <!-- Neither an app's notification settings nor its App info could open (EVT-08). -->

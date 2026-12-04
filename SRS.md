@@ -1,10 +1,11 @@
 # MeeGone Launcher — Software Requirements Specification
 
-**Version** 0.1 (draft for review) · **Date** 2026-11-15 · **Status** Draft
+**Version** 0.2 (draft for review) · **Date** 2026-12-04 · **Status** Draft
 
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-11-15 | First draft |
+| 0.2 | 2026-12-04 | The design reference's visual language and motion (ADR 0045): sections 5.2 and 5.3, HOME-09, ANIM-11, ANIM-24, ANIM-25 to ANIM-32. EVT-14, APPS-14, FOLD-03 and FOLD-07 as built (ADR 0046, ADR 0047). |
 
 ## Contents
 
@@ -208,7 +209,7 @@ Additions the N9 didn't have: app search, app shortcuts in the long-press menu, 
 | HOME-06 | When the user comes home from an app, MeeGone shall show the view that was on screen when the user last left the home. A setting shall offer "Always open Applications" instead. N9: leaving an app returns to the view it was opened from. | Must |
 | HOME-07 | A Home action while the home is already showing shall first close any open folder, menu, search, edit mode or close mode. If none is open, it moves to Applications; if Applications is already showing, it scrolls to the top. | Must |
 | HOME-08 | Back on the home shall close the topmost open element (folder, menu, search, edit mode, close mode) and otherwise do nothing. | Must |
-| HOME-09 | A three-segment view indicator shall appear while views are dragged and fade out after they settle. | Should |
+| HOME-09 | A three-segment view indicator at the foot of the views shall appear while views are dragged and fade out after they settle. Each segment brightens as the views near its view. | Should |
 | HOME-10 | Long-press on empty space in Events or Applications shall open the home menu: Launcher settings, Lock-screen image, and (in Applications) Edit applications. In Recent, long-press enters close mode instead (REC-07). N9: long-press on Events opened its settings. | Must |
 | HOME-11 | Home views shall use the theme's solid background (no wallpaper), draw edge to edge behind the system bars, and keep content clear of system bars, cut-outs and rounded corners. | Must |
 | HOME-12 | On phones the home shall stay in portrait. On large screens (smallest width 600 dp or more) it shall support every orientation and window size and adapt its layout. | Must |
@@ -234,7 +235,7 @@ Additions the N9 didn't have: app search, app shortcuts in the long-press menu, 
 | APPS-11 | Long-press on an icon shall open a menu with App info, Uninstall (when allowed), Edit applications and, while MeeGone is the default home app, the app's shortcuts. Dragging after the long-press shall pick the icon up and enter edit mode. | Must (shortcuts: Should) |
 | APPS-12 | Edit mode shall show a remove badge (✕) on every app the user can uninstall, let the user drag icons while the others move aside, scroll automatically when an icon is dragged near the top or bottom, and end with a Done button, Home or Back. N9: a red cross uninstalls. | Must |
 | APPS-13 | Tapping ✕ shall open the system's uninstall confirmation; MeeGone never uninstalls anything itself. Apps that can't be uninstalled show no ✕. | Must |
-| APPS-14 | Edit mode shall offer "Sort A–Z", which asks for confirmation and can be undone for 5 seconds. | Could |
+| APPS-14 | Edit mode shall offer "Sort A–Z", which asks for confirmation and can be undone for at least 5 seconds, longer where the accessibility settings ask. Folders come first; apps follow in alphabetical order, inside folders too. | Could |
 | APPS-15 | All icons shall share one rounded-square shape. Layered icons are masked to it; older single-image icons are scaled onto a neutral plate of the same shape. | Must |
 | APPS-16 | Labels shall be single-line and ellipsised, use the theme text colour and scale with the system font size. Cells grow taller rather than overlap. | Must |
 | APPS-17 | Each app's accent colour shall be derived once from its icon, adjusted for contrast in each theme (THEME-07), and reused in Events and Recent. | Must |
@@ -249,11 +250,11 @@ Additions the N9 didn't have: app search, app shortcuts in the long-press menu, 
 |---|---|---|
 | FOLD-01 | Dropping an icon onto another and holding it there for about 400 ms shall create a folder containing both. | Must |
 | FOLD-02 | A folder icon shall show up to four of its apps as a 2×2 preview inside the standard icon shape, with the folder name as its label. | Must |
-| FOLD-03 | A new folder shall be named "Folder" (translated). Tapping the name in an open folder lets the user rename it. | Must |
+| FOLD-03 | A new folder shall be named "Folder" (translated). Tapping the name in an open folder lets the user rename it in place, up to 24 characters. | Must |
 | FOLD-04 | Tapping a folder shall open it as a panel that grows from the folder icon over a dimmed view, showing its apps in a four-column grid that scrolls if needed. Back, Home or a tap outside closes it. | Must |
 | FOLD-05 | Apps shall be draggable within a folder, out of it and into it. Folders can't contain folders. | Must |
 | FOLD-06 | A folder left with one app shall turn back into that app; an empty folder is deleted. | Must |
-| FOLD-07 | A new folder shall be named after its apps' shared category (e.g. "Games") when they have one. | Could |
+| FOLD-07 | A folder the user hasn't named shall show its apps' shared category (e.g. "Games") when they have one. | Could |
 
 #### 4.2.3 Search
 
@@ -282,7 +283,7 @@ Additions the N9 didn't have: app search, app shortcuts in the long-press menu, 
 | EVT-11 | With no notifications to show, the view shall display a calm empty state ("No new events"). | Must |
 | EVT-12 | While the daily lock-screen image is on, an "Image of the day" card below the notifications shall show a thumbnail, the title and the attribution. Tapping it opens the image details screen (WALL-15). A setting can hide the card. | Should |
 | EVT-13 | Notification content shall stay on the device and in memory only. It is never stored, logged or transmitted. | Must |
-| EVT-14 | Expanded groups shall show up to two of each notification's action buttons. | Could |
+| EVT-14 | A row that stands for one notification shall show up to two of its action buttons, leaving out those that need typed input. The app decides whether its notification goes. | Could |
 
 Swipe-to-dismiss is deliberately not used in Events or Recent, because horizontal drags belong to the carousel.
 
@@ -347,7 +348,7 @@ Swipe-to-dismiss is deliberately not used in Events or Recent, because horizonta
 | ANIM-03 | Every animation shall be interruptible: touching a moving element catches it where it is, and no animation blocks input. | Must |
 | ANIM-04 | Animations shall run at the display's refresh rate, within the jank budget in PERF-03. | Must |
 | ANIM-05 | Durations shall scale with the system animation speed. When the system removes animations, transitions shall become instant or short fades (100 ms or less) and no function is lost. | Must |
-| ANIM-06 | Transitions not driven by a gesture shall last 150–350 ms, and nothing decorative exceeds 400 ms. MeeGone's own animation never delays an app launch (PERF-06). | Must |
+| ANIM-06 | Transitions not driven by a gesture shall last 150–350 ms, and nothing decorative exceeds 400 ms. Such a transition may overshoot its end by at most 12 %. MeeGone's own animation never delays an app launch (PERF-06). | Must |
 
 #### 4.7.2 Motion catalogue
 
@@ -357,7 +358,7 @@ Swipe-to-dismiss is deliberately not used in Events or Recent, because horizonta
 | ANIM-08 | App launch | The app window grows from the tapped icon or card, using the platform's launch-from-bounds transition. | About 300 ms | Must |
 | ANIM-09 | Return home | Home content scales from 94 % to 100 % and fades in. Skipped when the system already animates the return, so the two don't double up. | 250 ms, decelerating | Must |
 | ANIM-10 | Icon press | The icon shrinks to 92 % on touch and springs back on release. | About 90 ms in | Must |
-| ANIM-11 | View indicator | Fades in when a drag starts and fades out 600 ms after the views settle. | 100 ms in, 200 ms out | Should |
+| ANIM-11 | View indicator | Fades in when a drag starts and fades out 600 ms after the views settle. Each bar brightens as the carousel nears its view. | 100 ms in, 200 ms out | Should |
 | ANIM-12 | Entering edit or close mode | Icons or cards shrink to 92 % and the ✕ badges pop in with a short stagger (120 ms in total at most). Reversed on exit. | 150 ms | Must |
 | ANIM-13 | Drag and reorder | The picked icon lifts (110 %, soft shadow); neighbours slide to their new cells; the dropped icon settles into its cell. | Spring, about 220 ms | Must |
 | ANIM-14 | Folder created | The target icon pulses while an icon hovers over it. On drop, both icons shrink into the folder preview. | 250 ms | Must |
@@ -370,7 +371,15 @@ Swipe-to-dismiss is deliberately not used in Events or Recent, because horizonta
 | ANIM-21 | App installed or removed | A new icon scales and fades in at the end of the grid. A removed icon shrinks away and the grid closes up. | 200 ms | Must |
 | ANIM-22 | New image of the day | The card thumbnail cross-fades to the new image. | 300 ms | Should |
 | ANIM-23 | Over-scroll | Lists stretch elastically at their ends, consistent with the platform. | Platform default | Must |
-| ANIM-24 | Haptics | A light tick on long-press, on entering edit or close mode, and when a folder is created. Follows the system haptics setting. | Instant | Should |
+| ANIM-24 | Haptics | A light tick on long-press, on entering edit or close mode, on picking up an icon, when a drop would make a folder, and when a folder is created. Follows the system haptics setting. | Instant | Should |
+| ANIM-25 | Menu opened or closed | The menu grows from 85 % and fades in from where it was opened, and shrinks to 92 % as it fades out. | 170 ms in, 150 ms out | Should |
+| ANIM-26 | Screen over the home views | Settings, the image details and the past week slide in from the end edge, and back out to it. | 320 ms | Should |
+| ANIM-27 | Dialog | The card grows from 90 % and fades in over its scrim, which fades in and out. | 200 ms in, 150 ms out; scrim 160 ms in, 150 ms out | Should |
+| ANIM-28 | Brief message | Rises 16 dp as it fades in at the foot of the views, and sinks as it fades out. | 220 ms in, 180 ms out | Should |
+| ANIM-29 | Pills at the foot | Done, Sort A–Z and Clear all rise in with their mode, and sink away with it. | 240 ms in, 180 ms out | Should |
+| ANIM-30 | Home-app banner | Slides up from below its place, and back down. | 300 ms in, 200 ms out | Should |
+| ANIM-31 | Setup step | Setup's steps lie side by side, and the track slides from one to the next. | 350 ms | Should |
+| ANIM-32 | Setup finished | Setup fades out, growing to 105 %, while the home content comes back as in ANIM-09. | 300 ms | Should |
 
 ### 4.8 Settings (SET)
 
@@ -433,13 +442,15 @@ Swipe-to-dismiss is deliberately not used in Events or Recent, because horizonta
 
 | Element | Specification |
 |---|---|
-| Typeface | One clean sans-serif family; the platform default is acceptable. Light weight for large numerals and headers, regular for body text. No proprietary Nokia fonts. |
-| Type scale (phone) | Events date 40 sp light; section headers 13 sp, uppercase, letter-spaced, secondary colour; icon labels 12–13 sp; body 15 sp. All scale with the system font size. |
+| Typeface | One clean sans-serif family; the platform default is acceptable. Thin or light weights for large numerals, headers and step titles, regular for body text, semibold for titles on cards and for buttons. No proprietary Nokia fonts. |
+| Type scale (phone) | Events weekday 40 sp thin and date 21 sp light; screen titles 22–27 sp light; section headers 12–13 sp, uppercase, letter-spaced, secondary colour; icon labels 12–13 sp; body 15 sp. All scale with the system font size. |
 | Icons | 56 dp rounded squares on phones, with a corner radius of about 24 % of the icon size. Label 4 dp below the icon. |
-| Spacing | 8 dp grid, 16 dp side margins, at least 16 dp between rows. |
-| Cards and panels | 12 dp corner radius. Flat: no shadows, except on items being dragged. |
+| Glyphs | MeeGone's own line glyphs, 24 dp in one 1.8 stroke with round caps, in the theme's colours. Those that point mirror right to left. |
+| Buttons | Pills: filled in the accent for the main action, ghost on surface-2 for the others, each inside a 48 dp target. Text buttons in the accent where a row ends. |
+| Spacing | 8 dp grid, 16 dp side margins (20 dp in Settings), at least 16 dp between rows. Settings' rows at least 54 dp tall. |
+| Cards and panels | Corner radius 14 dp for cards, 16 dp for menus and access cards, 22 dp for the folder panel and 24 dp for dialogs. What floats over the page (menus, the folder panel, dialogs, pills, the brief message, the banner and dragged items) casts the theme's shadow; the rest is flat. |
 | Dividers | Hairlines in the divider colour. A section header may extend a hairline to the right edge. |
-| Imagery | Photography appears only on the lock screen, the image-of-the-day card and the image details screen. |
+| Imagery | Photography appears only on the lock screen, the image-of-the-day card, the image details screen, the past week and setup's lock-screen image step. |
 
 ### 5.3 Colour tokens (initial values)
 
@@ -452,8 +463,17 @@ Swipe-to-dismiss is deliberately not used in Events or Recent, because horizonta
 | divider | #2A2A2A | #D9D9D9 | Hairlines |
 | accent | #3DA5FF | #0066CC | Buttons, switches, links, focus |
 | scrim | #000000 at 60 % | #000000 at 40 % | Behind folders and dialogs |
+| surface-2 | #2C2C2E | #E4E4E8 | Tracks, ghost pills, glyph boxes, the phone frame in setup |
+| on-accent | #000000 | #FFFFFF | Text and glyphs on the accent |
+| danger | #E7494C | #D81B1F | What can't be undone: Uninstall, the ✕ that removes |
+| on-danger | #FFFFFF | #FFFFFF | The ✕ on danger |
+| switch-off | #3A3A3C | #C7C7CC | A switch's track when off |
+| shadow | #000000 at 70 % | #000000 at 20 % | Under what floats over the page |
+| icon-ring | #FFFFFF at 85 % | #FFFFFF at 85 % | The ring around Recent's icons |
+| indicator-rest | text-primary at 36 % | text-primary at 43 % | The view indicator's other bars |
+| wordmark | #2ED3F0, #7C7CFF, #FF5FA2, each made 3:1 on the background | the same | The gradient of setup's wordmark |
 
-Every text colour shall meet A11Y-03 on both `background` and `surface`. Values may change in design review as long as they still do.
+Every pairing of a colour with what it sits on, text, glyph, track or bar, is listed with its contrast in `PAIRINGS` (`crates/core/ui/src/tokens.rs`) and tested in both themes: 4.5:1 for text (3:1 for large text) and 3:1 for what isn't text (A11Y-03). Values may change in design review as long as they still pass.
 
 ### 5.4 Assets
 
@@ -808,7 +828,7 @@ sequenceDiagram
 |---|---|
 | Create an Android launcher | Section 2; HOME, APPS, EVT, REC and COMP requirements |
 | Named MeeGone Launcher | Section 1.2; LEGAL-01, LEGAL-05; Q1 |
-| Animation | ANIM-01 to ANIM-24; PERF-03; A11Y-07 |
+| Animation | ANIM-01 to ANIM-32; PERF-03; A11Y-07 |
 | Bing wallpaper for the lock screen | WALL-01 to WALL-17; sections 7.5 and 8.2; AC-15 to AC-17 |
 | Dark, light and system themes, system by default | THEME-01 to THEME-07; AC-05, AC-06 |
 | Simple architecture | Section 7; ARCH-01 to ARCH-09; SET-04 |

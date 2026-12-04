@@ -57,7 +57,7 @@ final class PerfProbe {
     /** In the app's no-backup folder, which MeeGone's own storage never sees. */
     private static final String SETTINGS = "perf-probe";
     /** The fields of one app in {@code Bridge.launchableApps}. */
-    private static final int APP_FIELDS = 9;
+    private static final int APP_FIELDS = 10;
     private static final int ACTIVITY = 1;
     private static final int LABEL = 2;
     private static final int SORT_KEY = 6;
@@ -245,11 +245,12 @@ final class PerfProbe {
             Log.i(TAG, "setup-done");
             return;
         }
-        if (step == SetupScreens.LOCK_SCREEN_IMAGE) {
+        if (step == SetupTrack.LOCK_SCREEN_IMAGE) {
             A11yAudit.each(views.getRootView(), view -> view instanceof CompoundButton
                     && view.isShown() && ((CompoundButton) view).isChecked(), View::performClick);
         }
-        if (!click(views, R.string.setup_not_now) && !click(views, R.string.setup_continue)) {
+        if (!click(views, R.string.setup_not_now) && !click(views, R.string.setup_continue)
+                && !click(views, R.string.setup_get_started)) {
             Log.w(TAG, "No answer to setup's step " + step);
             return;
         }

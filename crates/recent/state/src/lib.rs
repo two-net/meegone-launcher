@@ -12,6 +12,7 @@ use std::sync::Arc;
 use meegone_core_data::{
     AppsAdapter, DataError, RecentUse, Settings, SettingsStore, SystemConfigAdapter, UsageAdapter,
 };
+pub use meegone_core_state::Age;
 use meegone_core_state::{
     Access, App, AppId, Problem, ProfileId, RecentDensity, RecentWindow, Rect, StateHolder,
 };
@@ -32,36 +33,6 @@ const DAY_MS: u64 = 24 * HOUR_MS;
 /// A removal older than this is forgotten when Recent next saves one: the longest window Recent
 /// can show, three days (REC-11), holds no use from before it, so it hides nothing (PRIV-03).
 pub const REMOVALS_KEPT_MS: u64 = 3 * DAY_MS;
-
-/// How long ago an app was last used, as its card says (REC-04). Each unit counts whole ones.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Age {
-    /// Under a minute ago, or a time the clock hasn't reached.
-    #[default]
-    JustNow,
-    /// Under an hour ago.
-    Minutes(u32),
-    /// Under a day ago.
-    Hours(u32),
-    Days(u32),
-}
-
-impl Age {
-    /// The age at `now_ms` of a use at `last_used_ms`.
-    pub fn between(last_used_ms: u64, now_ms: u64) -> Age {
-        let ago = now_ms.saturating_sub(last_used_ms);
-        let whole = |unit: u64| u32::try_from(ago / unit).unwrap_or(u32::MAX);
-        if ago < MINUTE_MS {
-            Age::JustNow
-        } else if ago < HOUR_MS {
-            Age::Minutes(whole(MINUTE_MS))
-        } else if ago < DAY_MS {
-            Age::Hours(whole(HOUR_MS))
-        } else {
-            Age::Days(whole(DAY_MS))
-        }
-    }
-}
 
 /// How many cards each row holds on a phone with `density`: three, or two for bigger cards. It is
 /// also how many rows of cards one phone screen shows (REC-05: 3×3 or 2×2).
@@ -121,6 +92,9 @@ pub struct RecentState {
     /// Changes each time apps are removed from Recent, by a ✕ or Clear all, so the host confirms
     /// it: "Removed from Recent" (REC-08, A11Y-08).
     pub removals: u32,
+    /// The last removal was Clear all, so its message says Recent was cleared and that no app
+    /// was stopped (REC-01, REC-08).
+    pub cleared: bool,
     /// More cards or bigger ones, as last chosen by a pinch or from a screen reader (REC-05).
     pub density: RecentDensity,
     /// How far back the cards go, as chosen in Settings (REC-11).
@@ -158,7 +132,8 @@ pub enum RecentIntent {
     /// The user tapped Allow on the explainer card (REC-02).
     OpenAccessSettings,
     /// The user tapped a card: the app comes to the front, resumed if the system kept it, and
-    /// its window grows from `from`, the card (REC-06, ANIM-08). In close mode it does nothing.
+    /// its window grows from `from`, the card (REC-06, ANIM-08). In close mode it leaves close
+    /// mode instead, as a tap on empty space does (REC-07, ADR 0045).
     Launch { app: AppId, from: Option<Rect> },
     /// A long-press on the grid, or a screen reader, enters close mode while there are cards
     /// (REC-07, A11Y-05).
@@ -177,6 +152,10 @@ pub enum RecentIntent {
     /// How far back the cards go, chosen in Settings → Recent → Time window (REC-11). The choice
     /// is saved and the cards follow it at once (SET-03).
     SetWindow(RecentWindow),
+    /// The clock moved on: each card's age is counted again, and a card whose use is now
+    /// outside the time window goes, without reading the uses again (REC-04, REC-11,
+    /// ADR 0046).
+    Tick,
     /// Settings → Reset launcher (SET-06): the cards' size and the time window go back to
     /// their defaults, apps removed from Recent may show again, and close mode ends, in one
     /// save. A failed save changes nothing and says why.
@@ -274,6 +253,18 @@ impl RecentHolder {
             state: RecentState::default(),
             catalogue: None,
         }
+    }
+
+    /// Counts each card's age again at the clock's time, and lets go of a card whose use is
+    /// now outside the time window. Close mode ends with the last card (REC-07).
+    fn tick(&mut self) {
+        let now = self.system.now_ms();
+        let since = now.saturating_sub(u64::from(self.state.window.hours()) * HOUR_MS);
+        self.state.cards.retain(|card| card.last_used_ms >= since);
+        for card in &mut self.state.cards {
+            card.age = Age::between(card.last_used_ms, now);
+        }
+        self.state.close_mode &= self.state.shows_cards();
     }
 
     fn refresh(&mut self) {
@@ -375,7 +366,7 @@ impl RecentHolder {
     /// Saves `apps` as removed from Recent now, in one write, forgetting removals that can no
     /// longer hide anything (PRIV-03). Their cards go, and close mode ends with the last one.
     /// A failed save keeps the cards and says why (ARCH-09).
-    fn remove(&mut self, apps: &[AppId]) {
+    fn remove(&mut self, apps: &[AppId], all: bool) {
         if apps.is_empty() {
             return;
         }
@@ -390,6 +381,7 @@ impl RecentHolder {
                 self.state.cards.retain(|card| !apps.contains(&card.app.id));
                 self.state.close_mode &= self.state.shows_cards();
                 self.state.removals = self.state.removals.wrapping_add(1);
+                self.state.cleared = all;
                 self.state.problem = None;
             }
             Err(error) => self.state.problem = Some(error.problem()),
@@ -408,6 +400,7 @@ impl StateHolder for RecentHolder {
     fn handle(&mut self, intent: RecentIntent) {
         match intent {
             RecentIntent::Refresh => self.refresh(),
+            RecentIntent::Tick => self.tick(),
             RecentIntent::AppsChanged => {
                 self.catalogue = None;
                 self.refresh();
@@ -419,7 +412,7 @@ impl StateHolder for RecentHolder {
                     .err()
                     .map(|error| error.problem());
             }
-            RecentIntent::Launch { .. } if self.state.close_mode => {}
+            RecentIntent::Launch { .. } if self.state.close_mode => self.state.close_mode = false,
             RecentIntent::Launch { app, from } => {
                 self.state.problem = self
                     .apps
@@ -431,12 +424,12 @@ impl StateHolder for RecentHolder {
             RecentIntent::ExitCloseMode => self.state.close_mode = false,
             RecentIntent::Remove(app) => {
                 if self.state.cards.iter().any(|card| card.app.id == app) {
-                    self.remove(&[app]);
+                    self.remove(&[app], false);
                 }
             }
             RecentIntent::ClearAll => {
                 let apps: Vec<AppId> = self.state.cards.iter().map(|c| c.app.id.clone()).collect();
-                self.remove(&apps);
+                self.remove(&apps, true);
             }
             RecentIntent::Layout { width_dp } => {
                 self.state.width_dp = if width_dp.is_finite() {
@@ -911,6 +904,34 @@ mod tests {
     }
 
     #[test]
+    fn a_tick_ages_the_cards_and_lets_go_of_one_past_the_window_without_reading_the_uses() {
+        // REC-04, REC-11, ADR 0046
+        let (fakes, _, mut holder) = setup(vec![used("mail", 0), used("maps", 23)]);
+        holder.handle(RecentIntent::Refresh);
+        assert_eq!(holder.state().cards[0].age, Age::JustNow);
+        holder.handle(RecentIntent::EnterCloseMode);
+        // The uses are no longer read: a tick works from the cards it has.
+        fakes.usage.uses.lock().unwrap().clear();
+
+        *fakes.system.now_ms.lock().unwrap() = NOW + 5 * MINUTE_MS;
+        holder.handle(RecentIntent::Tick);
+        assert_eq!(packages(&holder), ["mail", "maps"]);
+        assert_eq!(holder.state().cards[0].age, Age::Minutes(5));
+        assert_eq!(holder.state().cards[1].age, Age::Hours(23));
+
+        *fakes.system.now_ms.lock().unwrap() = NOW + HOUR_MS + 1;
+        holder.handle(RecentIntent::Tick);
+        assert_eq!(packages(&holder), ["mail"]);
+        assert!(holder.state().close_mode);
+
+        *fakes.system.now_ms.lock().unwrap() = NOW + 25 * HOUR_MS;
+        holder.handle(RecentIntent::Tick);
+        assert!(holder.state().cards.is_empty());
+        // Close mode needs cards (REC-07).
+        assert!(!holder.state().close_mode);
+    }
+
+    #[test]
     fn twelve_hours_leaves_out_an_app_used_13_hours_ago() {
         // REC-11
         let (_, _, mut holder) = setup(vec![used("mail", 1), used("maps", 13)]);
@@ -1088,8 +1109,8 @@ mod tests {
     }
 
     #[test]
-    fn a_card_tapped_in_close_mode_opens_nothing() {
-        // REC-07, as in edit mode (ADR 0014).
+    fn a_card_tapped_in_close_mode_opens_nothing_and_leaves_close_mode() {
+        // REC-07, ADR 0045: as a tap on empty space does.
         let (fakes, _, mut holder) = setup(vec![used("mail", 1)]);
         holder.handle(RecentIntent::Refresh);
         holder.handle(RecentIntent::EnterCloseMode);
@@ -1100,6 +1121,7 @@ mod tests {
         });
 
         assert!(fakes.apps.launched.lock().unwrap().is_empty());
+        assert!(!holder.state().close_mode);
     }
 
     #[test]
@@ -1113,6 +1135,7 @@ mod tests {
         assert_eq!(packages(&holder), ["mail"]);
         assert!(holder.state().close_mode);
         assert_eq!(holder.state().removals, 1);
+        assert!(!holder.state().cleared);
         assert_eq!(
             settings.get().removed_from_recent.get(&app_id("maps")),
             Some(&NOW)
@@ -1148,6 +1171,8 @@ mod tests {
         assert!(holder.state().cards.is_empty());
         assert!(!holder.state().close_mode);
         assert_eq!(holder.state().removals, 1);
+        // Its message says Recent was cleared, and that no app was stopped.
+        assert!(holder.state().cleared);
         assert_eq!(
             *fakes.storage.writes.lock().unwrap(),
             [meegone_core_data::StoredFile::Settings]

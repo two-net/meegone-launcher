@@ -10,7 +10,7 @@
 use meegone_core_state::Access;
 pub use meegone_core_state::{HomeTarget, ThemeChoice};
 use meegone_core_ui::{Dispatch, Latest, Slot, Tokens, View};
-pub use meegone_settings_state::{AccessItem, SetupStep};
+pub use meegone_settings_state::{AccessItem, SetupPath, SetupStep};
 use meegone_settings_state::{SettingsIntent, SettingsState};
 
 /// Settings → Access as the host draws it: each item's status, and the one whose written
@@ -43,6 +43,8 @@ impl AccessStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SetupFrame {
     pub step: SetupStep,
+    /// The steps this run goes through, which the host lays out on its track (ADR 0045).
+    pub path: SetupPath,
     pub notifications_put_off: bool,
     pub usage_put_off: bool,
 }
@@ -52,6 +54,7 @@ impl SetupFrame {
     pub fn of(state: &SettingsState) -> Option<Self> {
         state.setup.map(|setup| Self {
             step: setup.step,
+            path: setup.path,
             notifications_put_off: setup.notifications_put_off,
             usage_put_off: setup.usage_put_off,
         })
@@ -162,6 +165,11 @@ impl SettingsView {
     /// "Reset launcher", after the user confirmed it (SET-06).
     pub fn reset_launcher_confirmed(&self) {
         self.dispatch.send(SettingsIntent::ResetLauncher);
+    }
+
+    /// "Run setup again" (ADR 0047).
+    pub fn run_setup_again(&self) {
+        self.dispatch.send(SettingsIntent::RunSetupAgain);
     }
 }
 

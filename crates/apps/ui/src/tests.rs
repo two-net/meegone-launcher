@@ -20,6 +20,7 @@ fn app(package: &str, label: &str, available: bool, work: bool) -> App {
         work,
         can_uninstall: true,
         installed_at_ms: 0,
+        category: Default::default(),
     }
 }
 
@@ -114,6 +115,7 @@ fn cells_carry_what_the_host_draws() {
         [
             Cell {
                 label: "Mail",
+                category: AppCategory::Undefined,
                 app: Some(&paused.id),
                 apps: &[],
                 available: false,
@@ -124,6 +126,7 @@ fn cells_carry_what_the_host_draws() {
             },
             Cell {
                 label: "Games",
+                category: AppCategory::Undefined,
                 app: None,
                 apps: &[chess],
                 available: true,
@@ -427,7 +430,9 @@ fn in_the_open_folder_apps_move_within_it_and_out_of_it() {
     view.close_folder();
     view.rename_requested(FolderId(1));
     view.folder_renamed(FolderId(1), "Games".into());
-    view.rename_cancelled();
+    view.sort();
+    view.undo_sort();
+    view.sort_undo_gone();
 
     let sent = sent.borrow();
     assert!(matches!(
@@ -441,7 +446,34 @@ fn in_the_open_folder_apps_move_within_it_and_out_of_it() {
         &sent[4],
         AppsIntent::RenameFolder { folder: FolderId(1), name } if name == "Games"
     ));
-    assert!(matches!(sent[5], AppsIntent::CancelRename));
+    assert!(matches!(sent[5], AppsIntent::SortAToZ));
+    assert!(matches!(sent[6], AppsIntent::UndoSort));
+    assert!(matches!(sent[7], AppsIntent::ForgetSortUndo));
+}
+
+#[test]
+fn a_folder_of_one_category_says_so_and_a_notice_is_read_once_it_changes() {
+    // FOLD-07, APPS-14, ADR 0047
+    let (mut view, _) = view();
+    let game = |package: &str, label: &str| App {
+        category: AppCategory::Game,
+        ..app(package, label, true, false)
+    };
+    let mut apps = state(vec![folder(
+        1,
+        vec![game("chess", "Chess"), game("go", "Go")],
+    )]);
+    let frame = view.frame(&apps);
+    assert_eq!(view.cells(GRID).next().unwrap().category, AppCategory::Game);
+    assert_eq!((frame.notices, view.notice()), (0, None));
+
+    apps.notice = Some(AppsNotice::MovedToEnd { label: "Go".into() });
+    apps.notices = 1;
+    assert_eq!(view.frame(&apps).notices, 1);
+    assert_eq!(
+        view.notice(),
+        Some(&AppsNotice::MovedToEnd { label: "Go".into() })
+    );
 }
 
 #[test]
