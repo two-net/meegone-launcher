@@ -346,6 +346,14 @@ final class AppCell extends View implements Audited {
     }
 
     /**
+     * The name a folder shows when its own is cleared: its apps' shared category, or "Folder"
+     * (FOLD-07).
+     */
+    String unnamed() {
+        return FolderNames.of(getResources(), "", category);
+    }
+
+    /**
      * Its name as screen readers read it in actions and announcements: an app's label with
      * "work" for a work-profile app, or a folder's name (A11Y-01).
      */

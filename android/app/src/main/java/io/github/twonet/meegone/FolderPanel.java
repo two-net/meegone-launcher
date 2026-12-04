@@ -87,6 +87,8 @@ final class FolderPanel extends FrameLayout {
     /** The user is typing the name, and the name as kept. */
     private boolean editing;
     private String kept = "";
+    /** The name the panel's title says to screen readers, or null before the first folder. */
+    private String paneTitle;
     /** The folder the Rust app last said is being renamed, or -1. */
     private int renamingShown = -1;
     /** A touch outside the panel: where it went down, and whether it is still a tap. */
@@ -151,7 +153,9 @@ final class FolderPanel extends FrameLayout {
         name.setBackground(plate);
         name.setOnFocusChangeListener((view, focused) -> {
             if (focused) {
-                if (folder >= 0 && !editing) {
+                // Only an open folder is renamed: focus a closing one's name is given isn't
+                // the user starting to type.
+                if (folder >= 0 && open && !editing) {
                     editing = true;
                     renameRequested.accept(folder);
                 }
@@ -190,12 +194,13 @@ final class FolderPanel extends FrameLayout {
     /**
      * Draws the frame's folder: {@code folder}, or -1 for none, {@code open} or closing, {@code
      * progress} ten-thousandths of the way from its icon, {@code icon}, which may be empty, with
-     * its {@code label} as kept, "" for none, and its {@code title} as it shows (FOLD-07). While
-     * {@code renaming} is this folder, its name takes the keyboard (FOLD-03). {@code scrim} is
-     * the scrim's full opacity, 0 to 255.
+     * its {@code label} as kept, "" for none, its {@code title} as it shows, and the name it
+     * shows {@code unnamed}, when its own is cleared (FOLD-07). While {@code renaming} is this
+     * folder, its name takes the keyboard (FOLD-03). {@code scrim} is the scrim's full opacity, 0
+     * to 255.
      */
     void apply(int folder, boolean open, int progress, Rect icon, String label, String title,
-            int renaming, int scrim, Palette palette) {
+            String unnamed, int renaming, int scrim, Palette palette) {
         if (!palette.equals(this.palette)) {
             this.palette = palette;
             card.setColor(palette.surface);
@@ -226,8 +231,15 @@ final class FolderPanel extends FrameLayout {
             from.set(icon);
         }
         if (title != null) {
-            if (!title.contentEquals(name.getHint())) {
-                name.setHint(title);
+            // The hint is the name a cleared field gives: it shows as the title of a folder the
+            // user hasn't named, and dimmed while a name is typed. The field has none until the
+            // first folder opens.
+            CharSequence hint = name.getHint();
+            if (unnamed != null && (hint == null || !unnamed.contentEquals(hint))) {
+                name.setHint(unnamed);
+            }
+            if (!title.equals(paneTitle)) {
+                paneTitle = title;
                 panel.setAccessibilityPaneTitle(
                         getResources().getString(R.string.folder_pane, title));
             }
@@ -272,7 +284,17 @@ final class FolderPanel extends FrameLayout {
     private void finishTyping() {
         keep();
         Keyboards.hide(name);
-        name.clearFocus();
+        if (name.hasFocus()) {
+            // Android hands the focus to the window's first view that takes it, which may be
+            // this field again, so it takes none while it lets go.
+            name.setFocusable(false);
+            name.setFocusable(true);
+            name.setFocusableInTouchMode(true);
+            if (open && folder >= 0) {
+                // A keyboard's focus moves on to the folder's apps (A11Y-06).
+                grid.requestFocus();
+            }
+        }
         colourName();
     }
 

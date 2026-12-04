@@ -2091,7 +2091,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         }
         folderPanel.apply(folder, frame[FOLDER_OPEN] != 0, frame[FOLDER_PROGRESS], folderIcon,
                 cell == null ? null : cell.label(), cell == null ? null : cell.name(),
-                frame[RENAMING], frame[SCRIM], palette);
+                cell == null ? null : cell.unnamed(), frame[RENAMING], frame[SCRIM], palette);
         int covering = folder >= 0 && frame[FOLDER_OPEN] != 0 ? 1 : 0;
         if (covering != 0) {
             folderCellShown = frame[FOLDER_CELL];
