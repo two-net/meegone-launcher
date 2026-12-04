@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -21,8 +22,10 @@ import android.widget.TextView;
  * colour, at most 330 dp wide (ADR 0045), its title, message, list and field in the text
  * colour, and its buttons in the accent, each at least 48 dp tall (A11Y-02). Every pairing is
  * then one of the tokens' that the Rust app's tests hold to their contrast, whatever the
- * device's dialogs look like (A11Y-03, ADR 0038). The scrim behind it is the home views' own,
- * which fades as the frame says, and its card grows in as it says (ANIM-27).
+ * device's dialogs look like (A11Y-03, ADR 0038). The card sits in the middle of the screen, as
+ * in the design reference, even where the device's dialogs sit at its foot. The scrim behind it
+ * is the home views' own, which fades as the frame says, and its card grows in as it says
+ * (ANIM-27).
  */
 final class Dialogs {
     private static final float CORNER_DP = 24f;
@@ -50,6 +53,7 @@ final class Dialogs {
             window.setWindowAnimations(0);
             // MeeGone draws the scrim behind it.
             window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setGravity(Gravity.CENTER);
         }
         dialog.show();
     }
@@ -77,6 +81,8 @@ final class Dialogs {
         int width = Math.min(Math.round(MAX_WIDTH_DP * density),
                 screen - 2 * Math.round(SIDE_DP * density));
         window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        // Some devices' themes move it to the foot as it shows.
+        window.setGravity(Gravity.CENTER);
         View decor = window.getDecorView();
         if (decor instanceof ViewGroup) {
             FocusRing.attach((ViewGroup) decor).colour(accent, surface);
