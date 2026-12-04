@@ -8,6 +8,7 @@ import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Outline;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
@@ -996,8 +997,9 @@ final class RecentList extends LinearLayout {
     }
 
     /**
-     * An app's icon in a ring (ADR 0045): a rounded tile in the tokens' icon ring, 2.5 dp past
-     * the icon on every side, which shows alone as a placeholder until the icon is read.
+     * An app's icon in a ring (ADR 0045): a tile in the icons' squircle and the tokens' icon
+     * ring, 2.5 dp past the icon on every side, which shows alone as a placeholder until the
+     * icon is read (ADR 0048).
      * {@link AppIcons} gives every view the same drawable, and the grid's cells set its bounds
      * and filter as they draw it, so this sets them at each draw too, as {@link AppCell} does: an
      * {@code ImageView} would draw it where a cell last put it. An unavailable app's icon is
@@ -1005,12 +1007,12 @@ final class RecentList extends LinearLayout {
      */
     private static final class IconView extends View {
         private static final float RING_DP = 2.5f;
-        /** The tile's corners, as a share of its side: 11 dp on a 46 dp icon. */
-        private static final float CORNER_SHARE = 11f / 46f;
         /** How far the ring reaches past the icon on each side, in px. */
         final int ringPx;
         private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF tile = new RectF();
+        /** The tile's squircle, and the outline's: the views draw and the platform reads apart. */
+        private final Path tile = new Path();
+        private final Path outline = new Path();
         private Drawable icon;
         private boolean greyed;
 
@@ -1021,9 +1023,8 @@ final class RecentList extends LinearLayout {
             // The shadow follows the tile.
             setOutlineProvider(new ViewOutlineProvider() {
                 @Override
-                public void getOutline(View view, Outline outline) {
-                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(),
-                            view.getWidth() * CORNER_SHARE);
+                public void getOutline(View view, Outline into) {
+                    AppIcons.outline(into, outline, view.getWidth());
                 }
             });
         }
@@ -1046,9 +1047,7 @@ final class RecentList extends LinearLayout {
 
         @Override
         protected void onDraw(Canvas canvas) {
-            float corner = getWidth() * CORNER_SHARE;
-            tile.set(0, 0, getWidth(), getHeight());
-            canvas.drawRoundRect(tile, corner, corner, ring);
+            canvas.drawPath(AppIcons.shape(tile, 0, 0, getWidth()), ring);
             if (icon == null) {
                 return;
             }

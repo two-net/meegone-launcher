@@ -3,6 +3,7 @@ package io.github.twonet.meegone;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Outline;
+import android.graphics.Path;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 
@@ -21,6 +22,8 @@ final class DragShadow extends View {
     private static final float ELEVATION_DP = 8f;
 
     private final int iconPx;
+    /** The icons' squircle, for the outline. */
+    private final Path shape = new Path();
     /** The cell whose icon it draws, or null. */
     private AppCell cell;
 
@@ -31,7 +34,7 @@ final class DragShadow extends View {
         setOutlineProvider(new ViewOutlineProvider() {
             @Override
             public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, iconPx, iconPx, iconPx * AppIcons.CORNER);
+                AppIcons.outline(outline, shape, iconPx);
             }
         });
         // Touches go through it to the views below; screen readers never see it.

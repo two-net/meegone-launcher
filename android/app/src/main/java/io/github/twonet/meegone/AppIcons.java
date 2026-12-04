@@ -10,11 +10,14 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Shader;
 import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.UserHandle;
@@ -33,9 +36,11 @@ import java.util.concurrent.Executors;
  * The Applications grid's icons (ADR 0010). They are pixels only the views use, so they stay in
  * Java and never cross into Rust.
  *
- * <p>Every icon has one shape, a rounded square (APPS-15, ADR 0011): {@link #shaped} masks an
+ * <p>Every icon has one shape, the N9's squircle (APPS-15, ADR 0048): {@link #shaped} masks an
  * adaptive icon's layers to it, and draws a legacy single-image icon on a neutral plate of the
- * same shape. The work badge goes on after, so the shape never cuts it off (APPS-20).
+ * same shape. The work badge goes on after, so the shape never cuts it off (APPS-20). Whatever
+ * else draws in the icons' shape, such as a placeholder, a folder or a shadow, takes it from
+ * {@link #shape} or {@link #outline}.
  *
  * <p>Icons load on one background thread, in the order the grid asks, and are drawn once into
  * a bitmap of the size the grid shows, so a few hundred icons stay small and quick to draw.
@@ -52,8 +57,20 @@ import java.util.concurrent.Executors;
  * on the main thread.
  */
 final class AppIcons {
-    /** The corner radius of every icon's rounded square, as a share of its size (SRS 5.2). */
-    static final float CORNER = 0.24f;
+    /**
+     * The exponent of every icon's squircle, |x|^n + |y|^n = 1 (SRS 5.2, ADR 0048): 4, the N9's
+     * shape. 2 would be a circle, and the larger it is, the squarer.
+     */
+    private static final double EXPONENT = 4;
+    /**
+     * Points on the squircle's outline, 2.5° apart from its centre. The straight piece between
+     * two stays within 0.1 px of the curve on a 224 px icon, 56 dp at 4×.
+     */
+    private static final int POINTS = 144;
+    /** The outline in a square from 0 to 1 on each axis: x and y of each point, in turn. */
+    private static final float[] OUTLINE = unitOutline();
+    /** The corners, as a share of the side, of the rounded square with the squircle's area. */
+    private static final float SAME_AREA_CORNER = 0.29f;
     /** An adaptive icon's layers are 108 dp around the 72 dp its shape shows. */
     private static final float ADAPTIVE_LAYERS = 108f / 72f;
     /** A legacy icon's longer side, as a share of its plate, which leaves the icon's own shape. */
@@ -324,7 +341,7 @@ final class AppIcons {
 
     /**
      * {@code icon} drawn in MeeGone's one shape, {@code sizePx} square (APPS-15). An adaptive
-     * icon's layers are masked to the rounded square. Any other icon is a legacy single image:
+     * icon's layers are masked to the squircle. Any other icon is a legacy single image:
      * it is scaled onto a neutral plate of the same shape, keeping its proportions. On any
      * thread.
      */
@@ -351,15 +368,64 @@ final class AppIcons {
             icon.setBounds(left, top, left + drawnWidth, top + drawnHeight);
             icon.draw(canvas);
         }
-        // Painting the content through a rounded rect, unlike clipping to one, smooths the
-        // shape's edge.
+        // Painting the content through the shape, unlike clipping to it, smooths its edge. The
+        // path is this call's own: the loader and the accent sampler shape on two threads.
         Bitmap shaped = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         paint.setShader(new BitmapShader(content, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
-        float corner = sizePx * CORNER;
-        new Canvas(shaped).drawRoundRect(0, 0, sizePx, sizePx, corner, corner, paint);
+        new Canvas(shaped).drawPath(shape(new Path(), 0, 0, sizePx), paint);
         content.recycle();
         return shaped;
+    }
+
+    /**
+     * {@code path}, emptied, then holding the icons' squircle filling the square at ({@code
+     * left}, {@code top}), {@code size} px wide. Each view keeps a path of its own for it, so
+     * drawing allocates nothing.
+     */
+    static Path shape(Path path, float left, float top, float size) {
+        path.rewind();
+        path.moveTo(left + OUTLINE[0] * size, top + OUTLINE[1] * size);
+        for (int i = 2; i < OUTLINE.length; i += 2) {
+            path.lineTo(left + OUTLINE[i] * size, top + OUTLINE[i + 1] * size);
+        }
+        path.close();
+        return path;
+    }
+
+    /**
+     * Sets {@code outline} to the icons' squircle filling a square {@code size} px wide from the
+     * view's top left, so the platform's shadow takes the icons' shape. {@code path} is the
+     * view's own. The squircle is convex, as Android 10's outlines must be; should rounding ever
+     * make it seem otherwise there, the shadow is the rounded square of the squircle's area
+     * rather than an exception.
+     */
+    @SuppressWarnings("deprecation")
+    static void outline(Outline outline, Path path, float size) {
+        shape(path, 0, 0, size);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            outline.setPath(path);
+        } else if (path.isConvex()) {
+            outline.setConvexPath(path);
+        } else {
+            int side = Math.round(size);
+            outline.setRoundRect(0, 0, side, side, size * SAME_AREA_CORNER);
+        }
+    }
+
+    /** {@link #OUTLINE}: the squircle's points, evenly spread by their angle from its centre. */
+    private static float[] unitOutline() {
+        float[] points = new float[2 * POINTS];
+        for (int i = 0; i < POINTS; i++) {
+            double angle = 2 * Math.PI * i / POINTS;
+            double cos = Math.cos(angle);
+            double sin = Math.sin(angle);
+            double radius = Math.pow(Math.pow(Math.abs(cos), EXPONENT)
+                    + Math.pow(Math.abs(sin), EXPONENT), -1 / EXPONENT);
+            points[2 * i] = (float) (0.5 + 0.5 * radius * cos);
+            points[2 * i + 1] = (float) (0.5 + 0.5 * radius * sin);
+        }
+        return points;
     }
 
     /**

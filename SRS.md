@@ -5,7 +5,7 @@
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-11-15 | First draft |
-| 0.2 | 2026-12-04 | The design reference's visual language and motion (ADR 0045): sections 5.2 and 5.3, HOME-09, ANIM-11, ANIM-24, ANIM-25 to ANIM-32. EVT-14, APPS-14, FOLD-03 and FOLD-07 as built (ADR 0046, ADR 0047). |
+| 0.2 | 2026-12-04 | The design reference's visual language and motion (ADR 0045): sections 5.2 and 5.3, HOME-09, ANIM-11, ANIM-24, ANIM-25 to ANIM-32. EVT-14, APPS-14, FOLD-03 and FOLD-07 as built (ADR 0046, ADR 0047). The N9's squircle for every icon (ADR 0048): APPS-15 and section 5.2. |
 
 ## Contents
 
@@ -236,7 +236,7 @@ Additions the N9 didn't have: app search, app shortcuts in the long-press menu, 
 | APPS-12 | Edit mode shall show a remove badge (✕) on every app the user can uninstall, let the user drag icons while the others move aside, scroll automatically when an icon is dragged near the top or bottom, and end with a Done button, Home or Back. N9: a red cross uninstalls. | Must |
 | APPS-13 | Tapping ✕ shall open the system's uninstall confirmation; MeeGone never uninstalls anything itself. Apps that can't be uninstalled show no ✕. | Must |
 | APPS-14 | Edit mode shall offer "Sort A–Z", which asks for confirmation and can be undone for at least 5 seconds, longer where the accessibility settings ask. Folders come first; apps follow in alphabetical order, inside folders too. | Could |
-| APPS-15 | All icons shall share one rounded-square shape. Layered icons are masked to it; older single-image icons are scaled onto a neutral plate of the same shape. | Must |
+| APPS-15 | All icons shall share one shape, the N9's squircle. Layered icons are masked to it; older single-image icons are scaled onto a neutral plate of the same shape. | Must |
 | APPS-16 | Labels shall be single-line and ellipsised, use the theme text colour and scale with the system font size. Cells grow taller rather than overlap. | Must |
 | APPS-17 | Each app's accent colour shall be derived once from its icon, adjusted for contrast in each theme (THEME-07), and reused in Events and Recent. | Must |
 | APPS-18 | The layout (order and folders) shall persist across restarts and app updates. At every start MeeGone reconciles it with the installed apps: apps that are gone are removed and new apps are added at the end. | Must |
@@ -444,7 +444,7 @@ Swipe-to-dismiss is deliberately not used in Events or Recent, because horizonta
 |---|---|
 | Typeface | One clean sans-serif family; the platform default is acceptable. Thin or light weights for large numerals, headers and step titles, regular for body text, semibold for titles on cards and for buttons. No proprietary Nokia fonts. |
 | Type scale (phone) | Events weekday 40 sp thin and date 21 sp light; screen titles 22–27 sp light; section headers 12–13 sp, uppercase, letter-spaced, secondary colour; icon labels 12–13 sp; body 15 sp. All scale with the system font size. |
-| Icons | 56 dp rounded squares on phones, with a corner radius of about 24 % of the icon size. Label 4 dp below the icon. |
+| Icons | 56 dp squircles on phones: the superellipse \|x\|⁴ + \|y\|⁴ = 1 filling the icon's square, as on the N9. Label 4 dp below the icon. |
 | Glyphs | MeeGone's own line glyphs, 24 dp in one 1.8 stroke with round caps, in the theme's colours. Those that point mirror right to left. |
 | Buttons | Pills: filled in the accent for the main action, ghost on surface-2 for the others, each inside a 48 dp target. Text buttons in the accent where a row ends. |
 | Spacing | 8 dp grid, 16 dp side margins (20 dp in Settings), at least 16 dp between rows. Settings' rows at least 54 dp tall. |

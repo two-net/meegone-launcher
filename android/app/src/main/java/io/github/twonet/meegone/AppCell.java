@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
@@ -99,6 +100,8 @@ final class AppCell extends View implements Audited {
     private final Badge badge;
     private final int badgeInsetPx;
     private final RectF plateBounds = new RectF();
+    /** The icons' squircle, wherever this cell draws it last (APPS-15). */
+    private final Path shape = new Path();
     /** The font size only changes with a new configuration, which recreates the views. */
     private final int heightPx;
     private final int iconPx;
@@ -734,10 +737,9 @@ final class AppCell extends View implements Audited {
      * app's, or a folder's plate and preview. {@link DragShadow} draws a dragged icon with it.
      */
     void drawIcon(Canvas canvas, float left, float top, float size) {
-        float corner = size * AppIcons.CORNER;
         plateBounds.set(left, top, left + size, top + size);
         if (isFolder()) {
-            drawFolder(canvas, corner, size);
+            drawFolder(canvas, size);
         } else if (icon != null) {
             icon.setBounds(Math.round(left), Math.round(top), Math.round(left + size),
                     Math.round(top + size));
@@ -751,7 +753,7 @@ final class AppCell extends View implements Audited {
                 canvas.restoreToCount(layer);
             }
         } else {
-            canvas.drawRoundRect(plateBounds, corner, corner, plate);
+            canvas.drawPath(AppIcons.shape(shape, left, top, size), plate);
         }
     }
 
@@ -761,7 +763,7 @@ final class AppCell extends View implements Audited {
      * stays empty until it lands, and the first app of a folder just made shrinks into its slot
      * from the whole icon as the plate fades in (ANIM-14).
      */
-    private void drawFolder(Canvas canvas, float corner, float size) {
+    private void drawFolder(Canvas canvas, float size) {
         float left = plateBounds.left;
         float top = plateBounds.top;
         boolean forming = mergeFormed && mergeProgress < 1f;
@@ -771,10 +773,10 @@ final class AppCell extends View implements Audited {
             folderFill.setAlpha(Math.round(fillAlpha * mergeProgress));
             folderRing.setAlpha(Math.round(ringAlpha * mergeProgress));
         }
-        canvas.drawRoundRect(plateBounds, corner, corner, folderFill);
+        canvas.drawPath(AppIcons.shape(shape, left, top, size), folderFill);
         float ring = folderRing.getStrokeWidth() / 2f;
-        canvas.drawRoundRect(left + ring, top + ring, left + size - ring, top + size - ring,
-                corner, corner, folderRing);
+        canvas.drawPath(AppIcons.shape(shape, left + ring, top + ring, size - 2f * ring),
+                folderRing);
         folderFill.setAlpha(fillAlpha);
         folderRing.setAlpha(ringAlpha);
         boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
@@ -802,8 +804,7 @@ final class AppCell extends View implements Audited {
                 slot.setColorFilter(null);
                 slot.draw(canvas);
             } else {
-                float slotCorner = width * AppIcons.CORNER;
-                canvas.drawRoundRect(x, y, x + width, y + width, slotCorner, slotCorner, plate);
+                canvas.drawPath(AppIcons.shape(shape, x, y, width), plate);
             }
         }
     }

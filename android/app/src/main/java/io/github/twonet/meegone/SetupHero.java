@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.view.View;
@@ -31,6 +32,8 @@ final class SetupHero extends View {
     private final Paint bar = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tile = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
+    /** An app's tile, in the icons' squircle (ADR 0048). */
+    private final Path shape = new Path();
     private final float density;
     private int[] stops = new int[0];
 
@@ -113,8 +116,7 @@ final class SetupHero extends View {
                         float x = inset + column * (size + gap);
                         float y = inset + row * (size + gap);
                         fill(row * 3 + column, x, y, size, size);
-                        rect.set(x, y, x + size, y + size);
-                        canvas.drawRoundRect(rect, dp(6), dp(6), tile);
+                        canvas.drawPath(AppIcons.shape(shape, x, y, size), tile);
                     }
                 }
                 break;
