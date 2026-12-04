@@ -525,9 +525,7 @@ final class EventsList extends LinearLayout {
             main.setOrientation(HORIZONTAL);
             addView(main, matchWidth());
 
-            image = new ImageView(context);
-            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            image.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            image = new IconView(context);
             LayoutParams imageParams = new LayoutParams(dp(ICON_DP), dp(ICON_DP));
             imageParams.setMarginEnd(dp(GAP_DP));
             main.addView(image, imageParams);

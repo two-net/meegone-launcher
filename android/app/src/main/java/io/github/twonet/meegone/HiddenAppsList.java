@@ -135,9 +135,7 @@ final class HiddenAppsList extends LinearLayout {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(rowHeight);
 
-        ImageView icon = new ImageView(context);
-        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ImageView icon = new IconView(context);
         icon.setImageDrawable(icon(index));
         icon.setAlpha(available ? 1f : UNAVAILABLE_ALPHA);
         row.addView(icon, new LayoutParams(iconSize, iconSize));
