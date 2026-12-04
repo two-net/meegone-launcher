@@ -545,7 +545,9 @@ final class Bridge {
     static String fold(String text, Transliterator latin) {
         String bare = ACCENTS.matcher(Normalizer.normalize(text, Normalizer.Form.NFKD))
                 .replaceAll("");
-        String plain = INVISIBLE.matcher(latin.transliterate(bare)).replaceAll("");
+        // Before transliterating too: Android 16's ICU turns a soft hyphen into "-".
+        String shaped = INVISIBLE.matcher(bare).replaceAll("");
+        String plain = INVISIBLE.matcher(latin.transliterate(shaped)).replaceAll("");
         return SPACES.matcher(UCharacter.foldCase(plain, true)).replaceAll(" ").trim();
     }
 
