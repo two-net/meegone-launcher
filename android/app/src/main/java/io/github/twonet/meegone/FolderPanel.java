@@ -86,6 +86,8 @@ final class FolderPanel extends FrameLayout {
     private Palette palette;
     /** The user is typing the name, and the name as kept. */
     private boolean editing;
+    /** The name is letting go of the focus, which Android may hand straight back. */
+    private boolean lettingGo;
     private String kept = "";
     /** The name the panel's title says to screen readers, or null before the first folder. */
     private String paneTitle;
@@ -153,9 +155,9 @@ final class FolderPanel extends FrameLayout {
         name.setBackground(plate);
         name.setOnFocusChangeListener((view, focused) -> {
             if (focused) {
-                // Only an open folder is renamed: focus a closing one's name is given isn't
-                // the user starting to type.
-                if (folder >= 0 && open && !editing) {
+                // Only an open folder is renamed, and focus handed straight back as the name
+                // lets go of it isn't the user starting to type.
+                if (folder >= 0 && open && !editing && !lettingGo) {
                     editing = true;
                     renameRequested.accept(folder);
                 }
@@ -206,10 +208,15 @@ final class FolderPanel extends FrameLayout {
             card.setColor(palette.surface);
             palette.lift(panel, ELEVATION_DP);
             name.setTextColor(palette.foreground);
+            // Its cursor and selection in the accent. The name is selected as it takes the
+            // focus, and on the device's own light highlight the dark theme's white text
+            // couldn't be read (A11Y-03).
+            Themed.textField(name, palette.accent);
             colourName();
         }
         if (folder < 0 || !open) {
             // Closing or gone: what was typed is kept, and the keyboard goes.
+            this.open = false;
             if (editing || name.hasFocus()) {
                 finishTyping();
             }
@@ -284,15 +291,16 @@ final class FolderPanel extends FrameLayout {
     private void finishTyping() {
         keep();
         Keyboards.hide(name);
-        if (name.hasFocus()) {
-            // Android hands the focus to the window's first view that takes it, which may be
-            // this field again, so it takes none while it lets go.
-            name.setFocusable(false);
-            name.setFocusable(true);
-            name.setFocusableInTouchMode(true);
-            if (open && folder >= 0) {
-                // A keyboard's focus moves on to the folder's apps (A11Y-06).
-                grid.requestFocus();
+        // Out of touch mode, Android hands the focus on to the window's first view that takes
+        // it, which may be this field again. A keyboard's focus moves on to the open folder's
+        // apps instead (A11Y-06); a closing folder's name ignores the focus coming back, and
+        // loses it as the folder goes.
+        if (name.hasFocus() && !(open && folder >= 0 && grid.requestFocus())) {
+            lettingGo = true;
+            try {
+                name.clearFocus();
+            } finally {
+                lettingGo = false;
             }
         }
         colourName();
