@@ -14,6 +14,8 @@ use arch_check::legal::{
 const STRINGS: &str = "android/app/src/main/res/values/strings.xml";
 /// Where About lists the licence texts it shows (LEGAL-06).
 const ABOUT_LICENCES: &str = "android/app/src/main/java/io/github/twonet/meegone/HomeViews.java";
+/// The design reference, served as the repository's GitHub Pages site (ADR 0049).
+const PUBLIC_DEMO: &str = "index.html";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -98,4 +100,19 @@ fn user_facing_text_has_no_third_party_marks() {
         .collect();
 
     assert_none(&violations, "third-party names are used");
+}
+
+#[test]
+fn the_public_demo_has_no_third_party_marks() {
+    // LEGAL-01: the design reference is public on GitHub Pages, so its text, code and comments
+    // alike, keeps to the store listing's rules (ADR 0049)
+    let demo = read(PUBLIC_DEMO);
+    assert!(
+        demo.contains(LEGAL_05),
+        "{PUBLIC_DEMO} lacks the non-affiliation statement"
+    );
+    assert_none(
+        &mark_violations(PUBLIC_DEMO, &demo),
+        "third-party names are used in the public demo",
+    );
 }
