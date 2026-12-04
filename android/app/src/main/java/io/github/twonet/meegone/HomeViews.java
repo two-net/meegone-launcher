@@ -4224,6 +4224,22 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         return settingsDialog != null ? settingsDialog : sortDialog;
     }
 
+    /** The root of the list dropping over Settings or setup, such as the regions, or null. */
+    View auditPopup() {
+        ListPopupWindow list = regionList;
+        return list != null && list.isShowing() && list.getListView() != null
+                ? list.getListView().getRootView()
+                : null;
+    }
+
+    /** Closes the list dropping over Settings or setup, as a tap outside it does. */
+    void auditDismissPopup() {
+        ListPopupWindow list = regionList;
+        if (list != null) {
+            list.dismiss();
+        }
+    }
+
     /** The scrolling view that shows the most of what is on top, or null. */
     ScrollView auditScroll() {
         if (frame[PAST_IMAGES] != 0) {

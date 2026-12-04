@@ -21,6 +21,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
 import android.widget.AbsListView;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -176,6 +177,10 @@ final class A11yAudit {
                 Rect both = new Rect();
                 if (both.setIntersect(a.bounds, b.bounds) && both.width() > SLACK_PX
                         && both.height() > SLACK_PX) {
+                    if (stackedOver(a.view, both, root) || stackedOver(b.view, both, root)) {
+                        // A menu or a pill floating over part of a text hides that part.
+                        continue;
+                    }
                     checked++;
                     fail(screen, theme, "OVERLAP", a.what + " and " + b.what + " at " + dp(both));
                 }
@@ -303,14 +308,16 @@ final class A11yAudit {
                 fail(screen, theme, "FOCUS_REACH", describe(view) + " can't be reached by Tab");
             }
         }
-        // Stops side by side in one container come in reading order.
-        boolean rtl = root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        // Stops side by side in one container come in its reading order: a dialog's buttons
+        // may be laid out right to left in a window whose root says left to right.
         for (int i = 1; i < stops.size(); i++) {
             View a = stops.get(i - 1);
             View b = stops.get(i);
-            if (a.getParent() != b.getParent()) {
+            if (a.getParent() != b.getParent() || !(a.getParent() instanceof View)) {
                 continue;
             }
+            boolean rtl = ((View) a.getParent()).getLayoutDirection()
+                    == View.LAYOUT_DIRECTION_RTL;
             Rect first = inWindow(a, new Rect(0, 0, a.getWidth(), a.getHeight()), root);
             Rect then = inWindow(b, new Rect(0, 0, b.getWidth(), b.getHeight()), root);
             checked++;
@@ -677,7 +684,8 @@ final class A11yAudit {
      * Whether something drawn after {@code view} with a background of its own covers the middle
      * of {@code drawn}, which {@code view} draws, in the window's coordinates: Settings, a menu,
      * a scrim, Done over the grid. Screen readers skip what is behind those, and its contrast
-     * isn't what anyone reads.
+     * isn't what anyone reads. What covers may be inside a view drawn after, such as a sheet's
+     * content in the layer that slides it.
      */
     private static boolean covered(View view, Rect drawn, View root) {
         int x = drawn.centerX();
@@ -687,12 +695,34 @@ final class A11yAudit {
                 parent = parent.getParent()) {
             ViewGroup group = (ViewGroup) parent;
             for (int i = group.indexOfChild(child) + 1; i < group.getChildCount(); i++) {
-                View later = group.getChildAt(i);
-                if (later.getVisibility() == View.VISIBLE && later.getAlpha() > 0f
-                        && later.getBackground() != null && later.getWidth() > 0) {
-                    Rect over = inWindow(later,
-                            new Rect(0, 0, later.getWidth(), later.getHeight()), root);
-                    if (over.contains(x, y)) {
+                if (covers(group.getChildAt(i), x, y, root)) {
+                    return true;
+                }
+            }
+            if (group == root) {
+                break;
+            }
+            child = group;
+        }
+        return false;
+    }
+
+    /**
+     * Whether something stacked over {@code view} on purpose, with a background of its own,
+     * covers the middle of {@code drawn}: a later child of a frame, which stacks its children,
+     * such as a menu over the views or Clear all over Recent's cards. Children of other
+     * containers, such as a row's, are laid side by side, so one over another is a fault.
+     */
+    private static boolean stackedOver(View view, Rect drawn, View root) {
+        int x = drawn.centerX();
+        int y = drawn.centerY();
+        View child = view;
+        for (ViewParent parent = view.getParent(); parent instanceof ViewGroup;
+                parent = parent.getParent()) {
+            ViewGroup group = (ViewGroup) parent;
+            if (group instanceof FrameLayout) {
+                for (int i = group.indexOfChild(child) + 1; i < group.getChildCount(); i++) {
+                    if (covers(group.getChildAt(i), x, y, root)) {
                         return true;
                     }
                 }
@@ -701,6 +731,30 @@ final class A11yAudit {
                 break;
             }
             child = group;
+        }
+        return false;
+    }
+
+    /** Whether {@code view}, shown, or a view in it, with a background of its own covers (x, y). */
+    private static boolean covers(View view, int x, int y, View root) {
+        if (view.getVisibility() != View.VISIBLE || view.getAlpha() <= 0f
+                || view.getWidth() <= 0) {
+            return false;
+        }
+        Rect over = inWindow(view, new Rect(0, 0, view.getWidth(), view.getHeight()), root);
+        if (!over.contains(x, y)) {
+            return false;
+        }
+        if (view.getBackground() != null) {
+            return true;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (covers(group.getChildAt(i), x, y, root)) {
+                    return true;
+                }
+            }
         }
         return false;
     }
