@@ -17,8 +17,8 @@
 use std::sync::Arc;
 
 use crate::model::{
-    Access, App, AppId, DataError, ImageCrop, ImageJob, NetworkState, Notification, Profile,
-    ProfileId, RecentUse, Rect, Screen, Shortcut, TimeStyle, WallpaperMarker,
+    Access, App, AppId, DataError, ImageCrop, ImageJob, MediaControl, NetworkState, Notification,
+    Profile, ProfileId, RecentUse, Rect, Screen, Shortcut, TimeStyle, WallpaperMarker,
 };
 use crate::storage::StorageAdapter;
 
@@ -80,6 +80,12 @@ pub trait NotificationsAdapter: Send + Sync {
     /// status line when the app's action couldn't run.
     fn perform_action(&self, key: &str, action: usize, from: Option<Rect>)
     -> Result<(), DataError>;
+    /// Sends `control` to the media session of the player whose notification is `key`, as a
+    /// button of the Now playing card was tapped (EVT-15, ADR 0051). The player changes its own
+    /// state, and its notification says so, as `NotificationsChanged`. A player that is already
+    /// gone does nothing and is no error. Fails with a short message for a status line when the
+    /// session couldn't take it.
+    fn control_media(&self, key: &str, control: MediaControl) -> Result<(), DataError>;
 }
 
 /// App-usage history, read through usage access (REC-02, REC-03).

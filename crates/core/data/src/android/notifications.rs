@@ -1,6 +1,7 @@
 //! [`NotificationsAdapter`] on Android: whether MeeGone has notification access, the active
-//! notifications its `NotificationListener` sees, opening and dismissing them, and the system's
-//! access and notification-settings screens (EVT-03 to EVT-08, ADR 0020, ADR 0021).
+//! notifications its `NotificationListener` sees, opening and dismissing them, the system's
+//! access and notification-settings screens, and a player's media session (EVT-03 to EVT-08,
+//! EVT-15, ADR 0020, ADR 0021, ADR 0051).
 //!
 //! Questions go to the Java `Bridge` object, whose method names and signatures must stay in
 //! step with the ones looked up here. The notifications arrive as flat records, parsed in
@@ -9,7 +10,7 @@
 
 use super::jni::{Env, GlobalRef, JValue, LocalRef, MethodId, Vm};
 use crate::adapters::NotificationsAdapter;
-use crate::model::{Access, DataError, Notification, ProfileId, Rect};
+use crate::model::{Access, DataError, MediaControl, Notification, ProfileId, Rect};
 use crate::notification_records;
 use crate::problem::Problem;
 
@@ -38,6 +39,19 @@ pub struct AndroidNotifications {
     /// `String performNotificationAction(String key, int action, int left, int top, int right,
     /// int bottom)`: `null`, or a short message when the action couldn't run (EVT-14).
     perform_notification_action: MethodId,
+    /// `String controlMedia(String key, int control)`: `null`, or a short message when the
+    /// player's session couldn't take it (EVT-15). `control` is [`media_control`]'s.
+    control_media: MethodId,
+}
+
+/// `control` as `Bridge.controlMedia` takes it: its `MEDIA_*` constants.
+fn media_control(control: MediaControl) -> i32 {
+    match control {
+        MediaControl::Play => 0,
+        MediaControl::Pause => 1,
+        MediaControl::Previous => 2,
+        MediaControl::Next => 3,
+    }
 }
 
 impl AndroidNotifications {
@@ -75,6 +89,11 @@ impl AndroidNotifications {
                 bridge,
                 c"performNotificationAction",
                 c"(Ljava/lang/String;IIIII)Ljava/lang/String;",
+            )?,
+            control_media: env.method_id(
+                bridge,
+                c"controlMedia",
+                c"(Ljava/lang/String;I)Ljava/lang/String;",
             )?,
             bridge: env.global_ref(bridge)?,
         })
@@ -183,6 +202,17 @@ impl NotificationsAdapter for AndroidNotifications {
             JValue::int(from.bottom),
         ];
         match env.call_string(&self.bridge, self.perform_notification_action, &args)? {
+            None => Ok(()),
+            Some(code) => Err(DataError::Failed(Problem::from_host(&code))),
+        }
+    }
+
+    /// The bridge sends it through the session's transport controls (EVT-15).
+    fn control_media(&self, key: &str, control: MediaControl) -> Result<(), DataError> {
+        let env = self.vm.env()?;
+        let key = env.new_string(key)?;
+        let args = [JValue::object(&key), JValue::int(media_control(control))];
+        match env.call_string(&self.bridge, self.control_media, &args)? {
             None => Ok(()),
             Some(code) => Err(DataError::Failed(Problem::from_host(&code))),
         }

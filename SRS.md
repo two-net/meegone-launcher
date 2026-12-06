@@ -1,12 +1,13 @@
 # MeeGone Launcher — Software Requirements Specification
 
-**Version** 0.3 (draft for review) · **Date** 2026-12-06 · **Status** Draft
+**Version** 0.4 (draft for review) · **Date** 2026-12-06 · **Status** Draft
 
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-11-15 | First draft |
 | 0.2 | 2026-12-04 | The design reference's visual language and motion (ADR 0045): sections 5.2 and 5.3, HOME-09, ANIM-11, ANIM-24, ANIM-25 to ANIM-32. EVT-14, APPS-14, FOLD-03 and FOLD-07 as built (ADR 0046, ADR 0047). The N9's squircle for every icon (ADR 0048): APPS-15 and section 5.2. |
 | 0.3 | 2026-12-06 | Recent shows two columns, 2×2, by default, which settles Q3 (#46, ADR 0050): REC-05 and AC-13. |
+| 0.4 | 2026-12-06 | A compact Now playing card under the Events header, which settles Q4 (#47, ADR 0051): F3, EVT-04, EVT-05, EVT-13, EVT-15, ANIM-20, sections 5.1, 5.2, 7.3, 7.4 and 8.1, AC-12 and AC-22. |
 
 ## Contents
 
@@ -126,7 +127,7 @@ flowchart LR
 |---|---|
 | F1 | Home carousel: Events, Applications and Recent, wrapping around. |
 | F2 | Applications: four-column vertical grid, user-arranged, with folders, edit mode, uninstall and search. |
-| F3 | Events: date header, live notifications grouped by app, and an image-of-the-day card. |
+| F3 | Events: date header, a Now playing card while media plays, live notifications grouped by app, and an image-of-the-day card. |
 | F4 | Recent: recently used apps as colour cards, 3×3 or 2×2 by pinch, with close mode. |
 | F5 | Daily lock-screen image from Bing. |
 | F6 | Themes: System (default), Light, Dark. |
@@ -183,7 +184,7 @@ The N9's "Swipe" interface (R1–R6) is the reference for structure, behaviour a
 | Three home views (Events, Applications, Open applications) sit side by side. Dragging horizontally moves between them, and the row wraps around like a carousel. | Same three views and wrap-around. "Open applications" becomes "Recent" (C3). | HOME-02 to HOME-04 |
 | Applications: every installed app in one four-column grid that scrolls vertically. No pages, no dock. New apps go at the end. | Same. | APPS-01 to APPS-06 |
 | Long-press an app to drag it; the other icons rearrange around it. A red cross uninstalls. | Long-press opens a menu or picks the icon up. Edit mode shows remove badges. | APPS-11 to APPS-13 |
-| Events: notifications at the top stay until opened or deleted. A bar shows the date and weather. Feeds follow below. | Date and alarm header, live notifications grouped by app, and an image-of-the-day card where the feeds were. No weather or social feeds. | EVT-01 to EVT-14 |
+| Events: notifications at the top stay until opened or deleted. A bar shows the date and weather. Feeds follow below. | Date and alarm header, a Now playing card while media plays, live notifications grouped by app, and an image-of-the-day card where the feeds were. No weather or social feeds. | EVT-01 to EVT-15 |
 | Open applications: thumbnails of recently used apps, newest top-left, 3×3 or 2×2 by pinch. Long-press shows a ✕ on each and "Close all". | Recent: colour cards for recently used apps with the same order, pinch and long-press behaviour. ✕ removes a card from the list and doesn't stop the app. | REC-01 to REC-11 |
 | Swipe in from the left, right or bottom edge to leave an app, which keeps running. Swipe down from the top to close it. | The system Home gesture or button returns to MeeGone (C2). | HOME-06 |
 | Leaving an app returns to the home view it was opened from. | Home returns to the view that was showing when the user left. | HOME-06 |
@@ -274,8 +275,8 @@ Additions the N9 didn't have: app search, app shortcuts in the long-press menu, 
 | EVT-01 | A header shall show the weekday and date in large, light type. N9: Events had a date and weather bar at the top. | Must |
 | EVT-02 | When an alarm is set, the header shall show the next alarm time; tapping it opens the app that set the alarm. | Should |
 | EVT-03 | Without notification access, a card shall explain what Events shows and offer a button to the system's notification-access screen. The header and image card still work. | Must |
-| EVT-04 | With access, active notifications shall be listed below the header, grouped by app, most recent group first. Each group shows the app icon, accent colour, app name, count, and the latest notification's title and text (at most two lines). | Must |
-| EVT-05 | Ongoing notifications (media playback, navigation, running services) and MeeGone's own shall be left out. | Must |
+| EVT-04 | With access, active notifications shall be listed below the header and any Now playing card (EVT-15), grouped by app, most recent group first. Each group shows the app icon, accent colour, app name, count, and the latest notification's title and text (at most two lines). | Must |
+| EVT-05 | Ongoing notifications (media playback, navigation, running services) and MeeGone's own shall be left out of the list. Media playback shows only in the Now playing card (EVT-15). | Must |
 | EVT-06 | Tapping a notification, or a group holding one, shall open the notification's content; if the notification is meant to disappear when opened, MeeGone removes it. Tapping a group of several expands it. | Must |
 | EVT-07 | A "Notifications" section header shall carry a Clear button that removes all clearable notifications. N9: notifications stay until opened or deleted. | Must |
 | EVT-08 | Long-press on a notification or group shall offer Dismiss and the app's notification settings. | Must |
@@ -283,8 +284,9 @@ Additions the N9 didn't have: app search, app shortcuts in the long-press menu, 
 | EVT-10 | The list shall update live as notifications arrive and go away. | Must |
 | EVT-11 | With no notifications to show, the view shall display a calm empty state ("No new events"). | Must |
 | EVT-12 | While the daily lock-screen image is on, an "Image of the day" card below the notifications shall show a thumbnail, the title and the attribution. Tapping it opens the image details screen (WALL-15). A setting can hide the card. | Should |
-| EVT-13 | Notification content shall stay on the device and in memory only. It is never stored, logged or transmitted. | Must |
+| EVT-13 | Notification content, including a player's track, artist and art, shall stay on the device and in memory only. It is never stored, logged or transmitted. | Must |
 | EVT-14 | A row that stands for one notification shall show up to two of its action buttons, leaving out those that need typed input. The app decides whether its notification goes. | Could |
+| EVT-15 | While an app keeps a media-playback notification, playing or paused, a compact "Now playing" card between the header and the notifications shall show the track's art (or the app's icon when it has none), the app's accent colour, the track and its artist, and Previous, Play or Pause, and Next, Previous and Next only when the player offers them. Tapping the card opens the player. One card at most: the player playing, or else the one that posted last. Clear never removes it; it goes when the app withdraws its notification. | Should |
 
 Swipe-to-dismiss is deliberately not used in Events or Recent, because horizontal drags belong to the carousel.
 
@@ -368,7 +370,7 @@ Swipe-to-dismiss is deliberately not used in Events or Recent, because horizonta
 | ANIM-17 | Recent pinch | Cards scale with the fingers. On release they reflow to two or three columns. | About 300 ms | Must |
 | ANIM-18 | Card removed, Clear all | The card shrinks and fades and the others close the gap. Clear all collapses the cards in a quick stagger. | 180 ms and 220 ms; Clear all 400 ms at most | Must |
 | ANIM-19 | Theme change | The whole screen cross-fades. | 250 ms | Must |
-| ANIM-20 | Notifications change | New groups slide in at the top; dismissed ones collapse. | 200 ms | Must |
+| ANIM-20 | Notifications change | New groups slide in at the top; dismissed ones collapse. The Now playing card slides in and collapses the same way. | 200 ms | Must |
 | ANIM-21 | App installed or removed | A new icon scales and fades in at the end of the grid. A removed icon shrinks away and the grid closes up. | 200 ms | Must |
 | ANIM-22 | New image of the day | The card thumbnail cross-fades to the new image. | 300 ms | Should |
 | ANIM-23 | Over-scroll | Lists stretch elastically at their ends, consistent with the platform. | Platform default | Must |
@@ -418,23 +420,26 @@ Swipe-to-dismiss is deliberately not used in Events or Recent, because horizonta
 | Sunday              |  | []   []   []   []   |  |  +---+ +---+ +---+  |
 | 15 November         |  | Call Msg  Web  Cam  |  |  |   | |   | |   |  |
 | Alarm 07:00         |  |                     |  |  |[] | |[] | |[] |  |
-|                     |  | []   []   []   []   |  |  |   | |   | |   |  |
-| NOTIFICATIONS Clear |  | Maps Pics Mail Mus  |  |  +---+ +---+ +---+  |
-| [] Messages       3 |  |                     |  |  Mail  Maps  Music  |
-|    Anna: See you... |  | []   []   []   []   |  |                     |
-| [] Mail           1 |  | Cal  Clk  Note Set  |  |  +---+ +---+ +---+  |
-|    Invoice #2231    |  |                     |  |  |   | |   | |   |  |
-|                     |  | []   []   []   []   |  |  |[] | |[] | |[] |  |
-| IMAGE OF THE DAY    |  | ...  ...  ...  ...  |  |  |   | |   | |   |  |
-| +-----------------+ |  |                     |  |  +---+ +---+ +---+  |
-| |   (thumbnail)   | |  |                     |  |  Web   Notes Clock  |
+| +-----------------+ |  | []   []   []   []   |  |  |   | |   | |   |  |
+| |[] Track  |< > >|| |  | Maps Pics Mail Mus  |  |  +---+ +---+ +---+  |
+| |   Artist        | |  |                     |  |  Mail  Maps  Music  |
+| +-----------------+ |  | []   []   []   []   |  |                     |
+| NOTIFICATIONS Clear |  | Cal  Clk  Note Set  |  |  +---+ +---+ +---+  |
+| [] Messages       3 |  |                     |  |  |   | |   | |   |  |
+|    Anna: See you... |  | []   []   []   []   |  |  |[] | |[] | |[] |  |
+| [] Mail           1 |  | ...  ...  ...  ...  |  |  |   | |   | |   |  |
+|    Invoice #2231    |  |                     |  |  +---+ +---+ +---+  |
+|                     |  |                     |  |  Web   Notes Clock  |
+| IMAGE OF THE DAY    |  |                     |  |                     |
+| +-----------------+ |  |                     |  |                     |
+| |   (thumbnail)   | |  |                     |  |                     |
 | +-----------------+ |  |                     |  |                     |
 | Title, (c) credit   |  |     (scrolls)       |  | pinch: 3x3 <-> 2x2  |
 +---------------------+  +---------------------+  +---------------------+
          Events                Applications                Recent
 ```
 
-- **Events:** date header, grouped notifications with Clear, then the image-of-the-day card. Scrolls vertically.
+- **Events:** date header, the Now playing card while media plays, grouped notifications with Clear, then the image-of-the-day card. Scrolls vertically.
 - **Applications:** four columns, scrolls vertically. Pull down at the top to search; long-press for the menu or edit mode.
 - **Recent:** colour cards, newest top-left, 3×3 or 2×2. Long-press for close mode.
 - The system status bar stays visible on all three views.
@@ -451,7 +456,7 @@ Swipe-to-dismiss is deliberately not used in Events or Recent, because horizonta
 | Spacing | 8 dp grid, 16 dp side margins (20 dp in Settings), at least 16 dp between rows. Settings' rows at least 54 dp tall. |
 | Cards and panels | Corner radius 14 dp for cards, 16 dp for menus and access cards, 22 dp for the folder panel and 24 dp for dialogs. What floats over the page (menus, the folder panel, dialogs, pills, the brief message, the banner and dragged items) casts the theme's shadow; the rest is flat. |
 | Dividers | Hairlines in the divider colour. A section header may extend a hairline to the right edge. |
-| Imagery | Photography appears only on the lock screen, the image-of-the-day card, the image details screen, the past week and setup's lock-screen image step. |
+| Imagery | Photography appears only on the lock screen, the image-of-the-day card, the image details screen, the past week and setup's lock-screen image step. The Now playing card shows the track's art as its player gives it, 48 dp with 8 dp corners. |
 
 ### 5.3 Colour tokens (initial values)
 
@@ -680,7 +685,7 @@ flowchart TB
 |---|---|---|
 | Home shell | Carousel, view switching, Home and Back handling, shared motion, applying the theme | Nothing persistent |
 | Applications | Grid, folders, edit mode, search, launching, uninstall requests, app accent colours | Layout store |
-| Events | Date header, grouping notifications, notification actions, image card | Nothing (memory only) |
+| Events | Date header, grouping notifications, notification actions, the Now playing card and its controls, image card | Nothing (memory only) |
 | Recent | Reading usage history, filtering, ordering, density, close mode | Removed-apps list (in the settings store) |
 | Lock-screen image | Scheduling, fetching, validating, cropping, caching, applying, status | Image cache |
 | Settings and setup | Settings screens, first-run flow, access status | Settings store |
@@ -696,6 +701,7 @@ flowchart TB
 | Settings | theme, Home target, wrap-around, Recent density and window, hidden apps, image options (on/off, region, mobile data, show card), apps removed from Recent | Settings store |
 | Image record | date, region, title, attribution, info link, image file, time applied, applied-wallpaper marker, last status | Image cache |
 | Notification group | app, items (title, text, time, actions, clearable) | Memory only |
+| Now playing | app, track, artist, art, playing or paused, what the player offers | Memory only |
 | Recent entry | app, time last used | Memory only |
 
 ### 7.5 Key flow: daily image update
@@ -744,7 +750,7 @@ sequenceDiagram
 |---|---|---|---|
 | Home-app role | Being the launcher | The user picks MeeGone in the system dialog | Runs as a normal app and shows the banner (ONB-04) |
 | App catalogue: apps, profiles, shortcuts, install and removal events | Applications, Recent | Available to home apps; shortcuts only while MeeGone is the default | Menus show no shortcuts |
-| Notification access | Events | Special access, in system settings | Explainer card |
+| Notification access | Events, and through players' notifications their media sessions for the Now playing card | Special access, in system settings | Explainer card |
 | Usage access | Recent | Special access, in system settings | Explainer card |
 | Setting the wallpaper | Lock-screen image | Granted at install | Feature unavailable |
 | Network and network state | Image download | Granted at install | Retry later |
@@ -780,7 +786,7 @@ sequenceDiagram
 | AC-09 | **Given** edit mode, **when** the user taps ✕ on an installed app and confirms, **then** the icon animates away; system apps show no ✕. | APPS-12, APPS-13, ANIM-21 |
 | AC-10 | **Given** any layout, **when** a new app is installed, **then** its icon appears at the end of the grid. | APPS-06 |
 | AC-11 | **Given** notification access is off, **when** Events shows, **then** the explainer card appears; after the user grants access and returns, notifications appear within 1 s. | EVT-03, EVT-04 |
-| AC-12 | **Given** clearable and ongoing notifications, **when** the user taps Clear, **then** every clearable one disappears and ongoing ones are untouched. | EVT-05, EVT-07 |
+| AC-12 | **Given** clearable and ongoing notifications, **when** the user taps Clear, **then** every clearable one disappears and ongoing ones are untouched, the Now playing card among them. | EVT-05, EVT-07, EVT-15 |
 | AC-13 | **Given** Recent with six apps, **when** the user pinches out, **then** the grid changes from two columns to three and stays that way after a restart. | REC-05 |
 | AC-14 | **Given** Recent, **when** the user long-presses and taps Clear all, **then** every card disappears, no app process is stopped, and each app returns to Recent when it is next used. | REC-07, REC-08 |
 | AC-15 | **Given** the daily image is on and Wi-Fi is available, **when** a new image is published, **then** the lock screen shows it after that day's checks, and the details screen shows its title and attribution. | WALL-01, WALL-03, WALL-15 |
@@ -790,6 +796,7 @@ sequenceDiagram
 | AC-19 | **Given** a screen reader is on, **then** the user can switch views, launch an app, move an icon, create a folder, clear Recent and open Settings without gestures. | A11Y-05 |
 | AC-20 | **Given** the reference device, **when** Home is pressed 50 times from an app, **then** the 95th-percentile time to a responsive home is 300 ms or less; during 30 s of view swiping, no more than 1 % of frames miss their deadline. | PERF-01, PERF-03 |
 | AC-21 | **Given** Events is showing, **when** notification access is revoked, **then** the explainer card replaces the list without a crash and Applications works normally. | REL-01, EVT-03 |
+| AC-22 | **Given** an app is playing music, **when** Events shows, **then** a Now playing card under the header shows the track and its artist, which the list leaves out; Pause pauses the player and the card then offers Play; and the card goes when the app withdraws its notification. | EVT-05, EVT-15 |
 
 ---
 
@@ -816,7 +823,7 @@ sequenceDiagram
 | Q1 | Is "MeeGone" safe to use as a product name, given that it plays on "MeeGo"? | Product, legal |
 | Q2 | Do the image source's terms allow automated daily download and use as a device wallpaper in a distributed app? What form of attribution is required? | Legal |
 | Q3 | Should Recent default to 3×3 or 2×2? Settled in #46: 2×2 (REC-05, ADR 0050). | Design |
-| Q4 | Should Events show a compact "Now playing" card for media? | Product |
+| Q4 | Should Events show a compact "Now playing" card for media? Settled in #47: yes, under the header and above the notifications (EVT-15, ADR 0051). | Product |
 | Q5 | Which phone model is the reference device? | Engineering |
 | Q6 | Should the daily image be offered, dimmed, as an optional home background? | Product, design |
 | Q7 | Which languages ship after English? | Product |

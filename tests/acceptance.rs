@@ -20,9 +20,10 @@ use meegone_core_data::fakes::{
 };
 use meegone_core_data::storage::format::seal;
 use meegone_core_data::{
-    App, DataError, HomeTarget, JobNetwork, NetworkAdapter, NetworkState, Notification,
-    NotificationsAdapter, PersistentSettingsStore, Problem, Profile, ProfileId, RecentDensity,
-    Rect, Rgb, SettingsStore, Shortcut, Size, StoredFile, ThemeChoice, accent,
+    App, DataError, HomeTarget, JobNetwork, MediaControl, MediaPlayback, NetworkAdapter,
+    NetworkState, Notification, NotificationsAdapter, PersistentSettingsStore, Problem, Profile,
+    ProfileId, RecentDensity, Rect, Rgb, SettingsStore, Shortcut, Size, StoredFile, ThemeChoice,
+    accent,
 };
 use meegone_core_state::{Access, Health, Theme};
 use meegone_core_ui::tokens;
@@ -1014,15 +1015,17 @@ fn evt04_given_notifications_from_several_apps_then_events_groups_them_newest_fi
 }
 
 #[test]
-fn evt05_given_a_media_playback_notification_then_it_isnt_listed() {
-    // Issue #19: EVT-05. Playback, navigation and running services are ongoing.
+fn evt05_given_ongoing_notifications_then_none_is_listed_and_a_player_shows_only_in_its_card() {
+    // Issue #19: EVT-05. Playback, navigation and running services are ongoing. Issue #47:
+    // EVT-15, a player shows in the Now playing card instead.
     let fakes = Fakes::after_setup();
     *fakes.notifications.access.lock().unwrap() = Access::Granted;
     *fakes.notifications.active.lock().unwrap() = vec![
+        fakes::playing("p1", "player"),
         Notification {
             ongoing: true,
             clearable: false,
-            ..notification("p1", "player")
+            ..notification("n1", "maps")
         },
         notification("m1", "mail"),
     ];
@@ -1033,18 +1036,143 @@ fn evt05_given_a_media_playback_notification_then_it_isnt_listed() {
         events_list(&mut launcher),
         (EventsListMode::List, vec![("mail".into(), 1)])
     );
+    assert_eq!(now_playing(&mut launcher).as_deref(), Some("p1"));
 
-    // With only the player left, nothing is new.
+    // With only the player and navigation left, nothing is new, and the card stays.
     fakes
         .notifications
         .active
         .lock()
         .unwrap()
-        .retain(|n| n.package == "player");
+        .retain(|n| n.package != "mail");
     launcher.dispatch(ShellIntent::NotificationsChanged);
     assert_eq!(
         events_list(&mut launcher),
         (EventsListMode::Empty, Vec::new())
+    );
+    assert_eq!(now_playing(&mut launcher).as_deref(), Some("p1"));
+}
+
+/// The key of the player the Now playing card shows after a frame, if it shows (EVT-15).
+fn now_playing(launcher: &mut Launcher) -> Option<String> {
+    let revision = launcher.frame().now_playing;
+    let card = launcher
+        .view()
+        .events()
+        .now_playing()
+        .map(|card| card.key.clone());
+    assert_eq!(revision.is_some(), card.is_some());
+    card
+}
+
+const PLAYER_CARD: Rect = Rect {
+    left: 44,
+    top: 520,
+    right: 1036,
+    bottom: 728,
+};
+
+#[test]
+fn ac22_given_a_player_playing_when_events_shows_then_its_card_shows_the_track_and_controls_it() {
+    // Issue #47: EVT-15, EVT-05, ANIM-08. The card stands for the player, not a notification:
+    // Clear and opening it never remove it; only the player ends its session.
+    let fakes = Fakes::after_setup();
+    *fakes.apps.apps.lock().unwrap() = vec![app("music", "Music")];
+    *fakes.notifications.access.lock().unwrap() = Access::Granted;
+    *fakes.notifications.active.lock().unwrap() = vec![
+        Notification {
+            title: "Northern Lights".into(),
+            text: "Aurora Quartet".into(),
+            auto_cancel: true,
+            media: Some(MediaPlayback {
+                playing: true,
+                can_previous: false,
+                can_next: true,
+            }),
+            ..fakes::playing("p1", "music")
+        },
+        notification("m1", "mail"),
+    ];
+    let (mut launcher, _) = on_a_phone(&fakes);
+    launcher.dispatch(ShellIntent::Swipe(Direction::Previous));
+
+    let revision = launcher.frame().now_playing.expect("the card shows");
+    let card = launcher.view().events().now_playing().unwrap().clone();
+    assert_eq!(card.label, "Music");
+    assert_eq!(
+        (card.title.as_str(), card.artist.as_str()),
+        ("Northern Lights", "Aurora Quartet")
+    );
+    assert!(card.playing && !card.previous && card.next);
+    assert_eq!(
+        events_list(&mut launcher),
+        (EventsListMode::List, vec![("mail".into(), 1)])
+    );
+
+    // Pause: the player pauses, and the card follows once its notification says so.
+    assert!(
+        launcher
+            .view()
+            .events()
+            .media_tapped(revision, MediaControl::Pause)
+    );
+    launcher.frame();
+    launcher.dispatch(ShellIntent::NotificationsChanged);
+    let paused = launcher.frame().now_playing.expect("the card stays");
+    assert_ne!(paused, revision);
+    assert!(!launcher.view().events().now_playing().unwrap().playing);
+
+    // Previous isn't offered; Next is, even from the card as it was before it paused.
+    assert!(
+        !launcher
+            .view()
+            .events()
+            .media_tapped(paused, MediaControl::Previous)
+    );
+    assert!(
+        launcher
+            .view()
+            .events()
+            .media_tapped(revision, MediaControl::Next)
+    );
+    launcher.frame();
+    assert_eq!(
+        *fakes.notifications.controlled.lock().unwrap(),
+        [
+            ("p1".to_owned(), MediaControl::Pause),
+            ("p1".to_owned(), MediaControl::Next)
+        ]
+    );
+
+    // A tap opens the player, growing from the card, and leaves its notification.
+    assert!(
+        launcher
+            .view()
+            .events()
+            .now_playing_tapped(paused, PLAYER_CARD)
+    );
+    launcher.frame();
+    assert_eq!(*fakes.notifications.opened.lock().unwrap(), ["p1"]);
+    assert_eq!(
+        *fakes.notifications.opened_from.lock().unwrap(),
+        [Some(PLAYER_CARD)]
+    );
+    assert!(fakes.notifications.dismissed.lock().unwrap().is_empty());
+
+    // The card goes when the player withdraws its notification.
+    fakes
+        .notifications
+        .active
+        .lock()
+        .unwrap()
+        .retain(|n| n.key != "p1");
+    launcher.dispatch(ShellIntent::NotificationsChanged);
+    assert_eq!(now_playing(&mut launcher), None);
+    assert!(
+        !launcher
+            .view()
+            .events()
+            .now_playing_tapped(paused, PLAYER_CARD)
     );
 }
 
@@ -1123,7 +1251,8 @@ fn sorted(keys: &std::sync::Mutex<Vec<String>>) -> Vec<String> {
 #[test]
 fn ac12_given_clearable_and_ongoing_notifications_when_clear_is_tapped_then_only_ongoing_remain() {
     // Issue #20: EVT-05, EVT-07. A paused player can be cleared in the system's shade, but it
-    // is ongoing playback, so Events never showed it and Clear leaves it.
+    // is ongoing playback, so Events never listed it and Clear leaves it, and its Now playing
+    // card (EVT-15).
     let fakes = Fakes::after_setup();
     *fakes.notifications.access.lock().unwrap() = Access::Granted;
     *fakes.notifications.active.lock().unwrap() = vec![
@@ -1131,8 +1260,9 @@ fn ac12_given_clearable_and_ongoing_notifications_when_clear_is_tapped_then_only
         notification("m2", "mail"),
         notification("c1", "chat"),
         Notification {
-            ongoing: true,
-            ..notification("p1", "player")
+            clearable: true,
+            media: Some(MediaPlayback::default()),
+            ..fakes::playing("p1", "player")
         },
         Notification {
             ongoing: true,
@@ -1163,6 +1293,7 @@ fn ac12_given_clearable_and_ongoing_notifications_when_clear_is_tapped_then_only
         .map(|n| n.key.clone())
         .collect();
     assert_eq!(left, ["p1", "n1"]);
+    assert_eq!(now_playing(&mut launcher).as_deref(), Some("p1"));
 }
 
 #[test]
@@ -1389,6 +1520,10 @@ impl NotificationsAdapter for BrokenListener {
     ) -> Result<(), DataError> {
         Ok(())
     }
+
+    fn control_media(&self, _key: &str, _control: MediaControl) -> Result<(), DataError> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -1418,13 +1553,21 @@ fn evt13_given_notifications_showing_then_their_content_is_never_stored_or_print
     let fakes = Fakes::after_setup();
     *fakes.apps.apps.lock().unwrap() = vec![app("chat", "Chat")];
     *fakes.notifications.access.lock().unwrap() = Access::Granted;
-    // An action's title can say as much as the text (EVT-14).
-    *fakes.notifications.active.lock().unwrap() = vec![Notification {
-        title: "Robin".into(),
-        text: "The code is 482913".into(),
-        actions: vec!["Copy 482913".into()],
-        ..notification("c1", "chat")
-    }];
+    // An action's title can say as much as the text (EVT-14), and a track as much about its
+    // listener (EVT-15).
+    *fakes.notifications.active.lock().unwrap() = vec![
+        Notification {
+            title: "Robin".into(),
+            text: "The code is 482913".into(),
+            actions: vec!["Copy 482913".into()],
+            ..notification("c1", "chat")
+        },
+        Notification {
+            title: "Northern Lights".into(),
+            text: "Aurora Quartet".into(),
+            ..fakes::playing("p1", "music")
+        },
+    ];
     let (mut launcher, _) = on_a_phone(&fakes);
     launcher.dispatch(ShellIntent::Swipe(Direction::Previous));
     let frame = launcher.frame();
@@ -1433,6 +1576,10 @@ fn evt13_given_notifications_showing_then_their_content_is_never_stored_or_print
         "The code is 482913"
     );
     assert_eq!(launcher.view().events().rows()[0].actions, ["Copy 482913"]);
+    assert_eq!(
+        launcher.view().events().now_playing().unwrap().artist,
+        "Aurora Quartet"
+    );
     // The layout and settings are saved, as they would be on any day.
     launcher.dispatch(ShellIntent::OpenSettings);
     launcher.view().settings().wrap_around_toggled(false);
@@ -1440,14 +1587,15 @@ fn evt13_given_notifications_showing_then_their_content_is_never_stored_or_print
     assert!(!fakes.storage.writes.lock().unwrap().is_empty());
 
     let printed = format!(
-        "{:?} {:?} {:?} {:?}",
+        "{:?} {:?} {:?} {:?} {:?}",
         launcher.shell().events().state(),
         frame,
         launcher.view().events().rows(),
+        launcher.view().events().now_playing(),
         launcher.shell().saved(),
     );
     let stored = fakes.storage.stored_text();
-    for private in ["Robin", "482913"] {
+    for private in ["Robin", "482913", "Northern Lights", "Aurora Quartet"] {
         assert!(!printed.contains(private), "{private:?} in {printed}");
         assert!(!stored.contains(private), "{private:?} in {stored}");
     }

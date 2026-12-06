@@ -22,6 +22,11 @@
     <!-- A notification's own actions on its Events row, by place (EVT-14, A11Y-05). -->
     <item name="action_notification_first" type="id" />
     <item name="action_notification_second" type="id" />
+    <!-- The Now playing card's buttons, as screen-reader actions on the card (EVT-15,
+         A11Y-05). -->
+    <item name="action_media_previous" type="id" />
+    <item name="action_media_play_pause" type="id" />
+    <item name="action_media_next" type="id" />
     <!-- Folders' screen-reader actions in edit mode (A11Y-05). -->
     <item name="action_group" type="id" />
     <item name="action_move_out" type="id" />

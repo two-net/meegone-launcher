@@ -7,7 +7,7 @@ mod backup;
 
 use std::collections::BTreeSet;
 
-use meegone_core_data::fakes::{Fakes, app, app_id, used};
+use meegone_core_data::fakes::{self, Fakes, app, app_id, used};
 use meegone_core_data::{
     Access, DataError, Notification, Problem, ProfileId, StoredFile, ThemeChoice,
 };
@@ -160,20 +160,29 @@ fn notification_content_and_usage_history_are_never_stored() {
     *fakes.system.now_ms.lock().unwrap() = NOW_MS;
     *fakes.apps.apps.lock().unwrap() = vec![app("chat", "Chat"), app("maps", "Maps")];
     *fakes.notifications.access.lock().unwrap() = Access::Granted;
-    *fakes.notifications.active.lock().unwrap() = vec![Notification {
-        key: "notification-key-1".into(),
-        profile: ProfileId(0),
-        package: "chat".into(),
-        app_label: "Chat".into(),
-        title: "Dinner with Robin".into(),
-        text: "Table booked for eight".into(),
-        posted_at_ms: POSTED_MS,
-        clearable: true,
-        ongoing: false,
-        summary: false,
-        auto_cancel: false,
-        actions: Vec::new(),
-    }];
+    *fakes.notifications.active.lock().unwrap() = vec![
+        Notification {
+            key: "notification-key-1".into(),
+            profile: ProfileId(0),
+            package: "chat".into(),
+            app_label: "Chat".into(),
+            title: "Dinner with Robin".into(),
+            text: "Table booked for eight".into(),
+            posted_at_ms: POSTED_MS,
+            clearable: true,
+            ongoing: false,
+            summary: false,
+            auto_cancel: false,
+            actions: Vec::new(),
+            media: None,
+        },
+        Notification {
+            key: "player-key-1".into(),
+            title: "Northern Lights".into(),
+            text: "Aurora Quartet".into(),
+            ..fakes::playing("player-key-1", "maps")
+        },
+    ];
     *fakes.usage.access.lock().unwrap() = Access::Granted;
     *fakes.usage.uses.lock().unwrap() = vec![used("chat", USED_MS), used("maps", USED_MS + 1)];
 
@@ -184,11 +193,16 @@ fn notification_content_and_usage_history_are_never_stored() {
     }
     launcher.dispatch(ShellIntent::NotificationsChanged);
     assert_eq!(launcher.shell().events().state().groups.len(), 1);
-    // The host draws the group's row, with what its notification says (EVT-04).
+    // The host draws the group's row, with what its notification says (EVT-04), and the Now
+    // playing card, with the track (EVT-15).
     launcher.frame();
     assert_eq!(
         launcher.view().events().rows()[0].title,
         "Dinner with Robin"
+    );
+    assert_eq!(
+        launcher.view().events().now_playing().unwrap().title,
+        "Northern Lights"
     );
     assert_eq!(launcher.shell().recent().state().cards.len(), 2);
     let revision = launcher.frame().recent.expect("Recent works").revision;
@@ -223,6 +237,9 @@ fn notification_content_and_usage_history_are_never_stored() {
         "Dinner".to_owned(),
         "Robin".to_owned(),
         "Table booked".to_owned(),
+        "player-key-1".to_owned(),
+        "Northern Lights".to_owned(),
+        "Aurora Quartet".to_owned(),
         POSTED_MS.to_string(),
         USED_MS.to_string(),
         (USED_MS + 1).to_string(),

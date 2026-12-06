@@ -67,7 +67,9 @@ import java.util.List;
  * Applications page, with its own {@link AppsGrid}; renaming it asks for the name in a dialog
  * (FOLD-03, FOLD-04, ADR 0015). Pulling down at the top of Applications reveals the search field
  * of a {@link SearchPanel}, whose results are a third {@link AppsGrid} (SRCH-01, ADR 0016).
- * Below the notifications, Events shows the image of the day in an {@link ImageCard}, whose tap,
+ * Under its header, while a player plays or holds its notification, Events shows a {@link
+ * NowPlayingCard} with the track and the player's buttons (EVT-15, ADR 0051). Below the
+ * notifications, Events shows the image of the day in an {@link ImageCard}, whose tap,
  * like the home menu's Lock-screen image, opens the {@link ImageDetails} screen over the home
  * views (EVT-12, WALL-15, ADR 0022, ADR 0031). From there, or from Settings, the {@link
  * PastImages} screen opens over them, to pin one of the past week's images (WALL-17,
@@ -288,7 +290,10 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private static final int SETUP_LEAVE_SCALE = 188; // its scale leaving, in thousandths
     private static final int SETUP_FINISHED = 189; // how many times setup has finished
     private static final int WORDMARK = 190; // to 192: the wordmark's gradient, ARGB
-    private static final int FRAME_SIZE = 193;
+    // The Now playing card under the Events header (EVT-15, ADR 0051):
+    private static final int NOW_PLAYING_SHOWN = 193; // 1 while it shows
+    private static final int NOW_PLAYING_REVISION = 194; // changes when what it shows changes
+    private static final int FRAME_SIZE = 195;
     /** The parts of MeeGone that fail on their own, as the Rust app's {@code Feature} numbers them. */
     private static final int FEATURE_APPLICATIONS = 0;
     private static final int FEATURE_EVENTS = 1;
@@ -401,6 +406,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private final FocusRing ring;
     /** The date and the next alarm at the top of Events (EVT-01, EVT-02). */
     private final EventsHeader eventsHeader;
+    /** Under the header, while a player plays: the track and its buttons (EVT-15). */
+    private final NowPlayingCard nowPlaying;
     /** Below the header: notification access, or the notifications (EVT-03, EVT-04). */
     private final EventsList eventsList;
     /** Below the notifications: the image of the day (EVT-12). */
@@ -614,6 +621,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private long eventsHeaderShown = -1;
     /** The Events list's revision as shown, as an unsigned int, or -1 before it is first read. */
     private long eventsListShown = -1;
+    /** The Now playing card's revision as shown, as an unsigned int, or -1 before it is read. */
+    private long nowPlayingShown = -1;
     /** The image card's revision as shown, as an unsigned int, or -1 before it is first read. */
     private long imageCardShown = -1;
     /** Recent's revision as shown, as an unsigned int, or -1 before it is first read. */
@@ -711,6 +720,17 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         });
         searchPanel.setScreen(this);
         eventsHeader = new EventsHeader(context, this::openAlarm);
+        nowPlaying = new NowPlayingCard(context, icons, new NowPlayingCard.Listener() {
+            @Override
+            public void tapped(Rect onScreen) {
+                nowPlayingTapped(onScreen);
+            }
+
+            @Override
+            public void control(int control) {
+                mediaTapped(control);
+            }
+        });
         eventsList = new EventsList(context, icons, new EventsList.Listener() {
             @Override
             public void allow() {
@@ -819,13 +839,15 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 page.addView(folderPanel, new LayoutParams(
                         LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
             } else if (i == EVENTS) {
-                // The header, then the notifications, then the image of the day, scrolling
-                // together (ADR 0020, ADR 0022).
+                // The header, then what plays, the notifications and the image of the day,
+                // scrolling together (ADR 0020, ADR 0022, ADR 0051).
                 LinearLayout content = new LinearLayout(context);
                 content.setOrientation(LinearLayout.VERTICAL);
                 // In place of the header and the notifications while Events doesn't work.
                 content.addView(eventsStopped, cardParams());
                 content.addView(eventsHeader, new LinearLayout.LayoutParams(
+                        LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+                content.addView(nowPlaying, new LinearLayout.LayoutParams(
                         LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
                 content.addView(eventsList, new LinearLayout.LayoutParams(
                         LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
@@ -1814,6 +1836,10 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         folderApps.trimIcons(folderApps.isShown());
         results.trimIcons(results.isShown());
         icons.trim();
+        // A part that stopped runs none of its views' code (ADR 0043).
+        if (drawing(FEATURE_EVENTS)) {
+            nowPlaying.trim();
+        }
     }
 
     /** The Applications grid, for the debug build's probe. */
@@ -1859,6 +1885,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         // half-built rows could throw where nothing catches it (ADR 0043).
         if (drawing(FEATURE_EVENTS)) {
             eventsList.refreshIcons();
+            nowPlaying.refreshIcons();
         }
         if (drawing(FEATURE_RECENT)) {
             recentList.refreshIcons();
@@ -1980,6 +2007,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             try {
                 DebugHooks.fault(FEATURE_EVENTS);
                 applyEventsHeader();
+                applyNowPlaying();
                 applyEventsList();
             } catch (RuntimeException | OutOfMemoryError e) {
                 stop(FEATURE_EVENTS, e);
@@ -2369,6 +2397,40 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     }
 
     /**
+     * The Now playing card under the Events header (EVT-15): shown while a player plays or holds
+     * its notification, and read again whenever its revision changes. It comes and goes as the
+     * notifications' rows do (ANIM-20).
+     */
+    private void applyNowPlaying() {
+        boolean shown = frame[NOW_PLAYING_SHOWN] != 0;
+        nowPlaying.colour(palette);
+        long revision = frame[NOW_PLAYING_REVISION] & 0xFFFF_FFFFL;
+        if (shown && revision != nowPlayingShown) {
+            nowPlayingShown = revision;
+            nowPlaying.fill(nativeNowPlaying());
+        }
+        nowPlaying.show(shown);
+        nowPlaying.move(frame[EVENTS_CHANGE]);
+    }
+
+    /** The Now playing card was tapped (EVT-15): its player opens, growing from the card. */
+    private void nowPlayingTapped(Rect onScreen) {
+        // The revision is unsigned in Rust and travels as Java's int.
+        String message = nativeNowPlayingTapped((int) nowPlayingShown, onScreen.left,
+                onScreen.top, onScreen.right, onScreen.bottom);
+        apply();
+        toast(message);
+    }
+
+    /** One of the Now playing card's buttons was tapped (EVT-15). */
+    private void mediaTapped(int control) {
+        // The revision is unsigned in Rust and travels as Java's int.
+        String message = nativeMediaTapped((int) nowPlayingShown, control);
+        apply();
+        toast(message);
+    }
+
+    /**
      * What shows below the Events header (EVT-03, EVT-04, EVT-11): nothing while Events doesn't
      * work (ARCH-09), the notification-access card, "No new events" or the app groups. The groups
      * are read again whenever their revision changes, and move as the frame says (ANIM-20).
@@ -2613,6 +2675,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         switch (feature) {
             case FEATURE_EVENTS:
                 eventsHeader.setVisibility(GONE);
+                nowPlaying.setVisibility(GONE);
                 eventsList.setVisibility(GONE);
                 break;
             case FEATURE_RECENT:
@@ -4269,6 +4332,11 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         return eventsList;
     }
 
+    /** The Now playing card, which the audit checks while something plays (EVT-15). */
+    NowPlayingCard auditNowPlaying() {
+        return nowPlaying;
+    }
+
     /** The search field, which the audit types into as a user would. */
     EditText auditSearchField() {
         return searchPanel.auditField();
@@ -4591,6 +4659,25 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     /** One of an Events row's actions was tapped (EVT-14); null, or a message to show. */
     private native String nativeEventsActionTapped(
             int revision, int index, int action, int left, int top, int right, int bottom);
+
+    /**
+     * The Now playing card as of the last frame, in {@link NowPlayingCard#FIELDS} fields
+     * (EVT-15). Empty while it doesn't show.
+     */
+    private native String[] nativeNowPlaying();
+
+    /**
+     * The Now playing card at {@code revision} was tapped, and is at that rect on the screen
+     * (EVT-15): its player opens. Returns null, or a short message to show.
+     */
+    private native String nativeNowPlayingTapped(int revision, int left, int top, int right,
+            int bottom);
+
+    /**
+     * The Now playing card's button at {@code revision} was tapped: {@link Players#PLAY} to
+     * {@link Players#NEXT} (EVT-15). Returns null, or a short message to show.
+     */
+    private native String nativeMediaTapped(int revision, int control);
 
     /**
      * The finger has been held on row {@code index} of the Events rows at {@code revision} for

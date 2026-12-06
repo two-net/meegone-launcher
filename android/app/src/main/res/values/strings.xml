@@ -219,6 +219,26 @@
     <!-- The heading of Events' card while MeeGone has no notification access (EVT-03,
          ADR 0045). -->
     <string name="events_access_title">See your notifications here</string>
+    <!-- What screen readers read for the Now playing card under the Events header (EVT-15,
+         A11Y-01), e.g. "Now playing in Music: Northern Lights, Aurora Quartet". %1$s is the
+         player's name, with "work" when it has it; %2$s the track; %3$s its artist, which may
+         be blank. -->
+    <string name="now_playing_description">Now playing in %1$s: %2$s, %3$s</string>
+    <!-- The same, for a track with no artist, e.g. "Now playing in Radio: Morning news". %1$s
+         is the player's name, with "work" when it has it; %2$s the track. -->
+    <string name="now_playing_description_untitled">Now playing in %1$s: %2$s</string>
+    <!-- Whether the Now playing card's player plays, as screen readers say it (EVT-15,
+         A11Y-01). -->
+    <string name="now_playing_playing">Playing</string>
+    <string name="now_playing_paused">Paused</string>
+    <!-- What screen readers say a tap on the Now playing card does: the player's app opens
+         (EVT-15, A11Y-01). -->
+    <string name="action_open_player">Open player</string>
+    <!-- The Now playing card's buttons, as screen readers name them (EVT-15, A11Y-01). -->
+    <string name="media_play">Play</string>
+    <string name="media_pause">Pause</string>
+    <string name="media_previous">Previous track</string>
+    <string name="media_next">Next track</string>
     <!-- The heading over Events' notifications, drawn in capitals (EVT-04, SRS 5.2). -->
     <string name="events_notifications">Notifications</string>
     <!-- Events with nothing to show (EVT-11). -->

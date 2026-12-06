@@ -17,8 +17,9 @@ use crate::adapters::{
     SystemConfigAdapter, UsageAdapter, WallpaperAdapter,
 };
 use crate::model::{
-    Access, App, AppCategory, AppId, DataError, ImageCrop, ImageJob, NetworkState, Notification,
-    Profile, ProfileId, RecentUse, Rect, Screen, Shortcut, Size, TimeStyle, WallpaperMarker,
+    Access, App, AppCategory, AppId, DataError, ImageCrop, ImageJob, MediaControl, MediaPlayback,
+    NetworkState, Notification, Profile, ProfileId, RecentUse, Rect, Screen, Shortcut, Size,
+    TimeStyle, WallpaperMarker,
 };
 use crate::problem::Problem;
 use crate::settings::Settings;
@@ -146,6 +147,24 @@ pub fn notification(key: &str, package: &str) -> Notification {
         summary: false,
         auto_cancel: false,
         actions: Vec::new(),
+        media: None,
+    }
+}
+
+/// A player in `package` playing "Track" by "Artist", posted at 1 ms, offering Previous and
+/// Next: ongoing and not clearable, as a media session's notification is (EVT-05, EVT-15).
+pub fn playing(key: &str, package: &str) -> Notification {
+    Notification {
+        title: "Track".to_owned(),
+        text: "Artist".to_owned(),
+        clearable: false,
+        ongoing: true,
+        media: Some(MediaPlayback {
+            playing: true,
+            can_previous: true,
+            can_next: true,
+        }),
+        ..notification(key, package)
     }
 }
 
@@ -343,6 +362,8 @@ pub struct FakeNotifications {
     pub acted_from: Mutex<Vec<Option<Rect>>>,
     /// What performing an action fails with, as when the app's intent was cancelled.
     pub action_error: Mutex<Option<DataError>>,
+    /// Each command sent to a player: its notification's key and the command (EVT-15).
+    pub controlled: Mutex<Vec<(String, MediaControl)>>,
     pub error: Mutex<Option<DataError>>,
 }
 
@@ -409,6 +430,26 @@ impl NotificationsAdapter for FakeNotifications {
         check(&self.action_error)?;
         record(&self.acted, (key.to_owned(), action));
         record(&self.acted_from, from);
+        Ok(())
+    }
+
+    /// Records the command. Play and Pause change the player's state in `active`, as a player
+    /// does; the change shows at the next `active`, as `NotificationsChanged` would bring it.
+    fn control_media(&self, key: &str, control: MediaControl) -> Result<(), DataError> {
+        self.check_access()?;
+        check(&self.action_error)?;
+        record(&self.controlled, (key.to_owned(), control));
+        let playing = match control {
+            MediaControl::Play => true,
+            MediaControl::Pause => false,
+            MediaControl::Previous | MediaControl::Next => return Ok(()),
+        };
+        let mut active = self.active.lock().unwrap();
+        for notification in active.iter_mut().filter(|n| n.key == key) {
+            if let Some(media) = notification.media.as_mut() {
+                media.playing = playing;
+            }
+        }
         Ok(())
     }
 }

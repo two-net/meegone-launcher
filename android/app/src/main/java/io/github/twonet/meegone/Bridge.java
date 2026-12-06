@@ -79,9 +79,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -124,6 +126,8 @@ final class Bridge {
     private static final int NOTIFICATION_ONGOING = 2;
     private static final int NOTIFICATION_SUMMARY = 4;
     private static final int NOTIFICATION_AUTO_CANCEL = 8;
+    /** Marks Samsung's ongoing-activity notifications, which mirror ongoing ones (EVT-05). */
+    private static final String EXTRA_ONGOING_ACTIVITY = "android.ongoingActivityNoti.style";
     // An app used recently (ADR 0023), mirrored in crates/core/data/src/usage_records.rs:
     // package, the class of the activity last resumed, profile serial number and when it was
     // last used.
@@ -244,6 +248,8 @@ final class Bridge {
      * title shows.
      */
     private volatile Map<String, PendingIntent[]> notificationActions = Collections.emptyMap();
+    /** The media sessions behind players' notifications, for the Now playing card (EVT-15). */
+    private final Players players;
     private long roleRequestedAt;
     private boolean watchingApps;
     private boolean watchingClock;
@@ -255,6 +261,7 @@ final class Bridge {
         this.context = context.getApplicationContext();
         // New accents change the catalogue, as an install would.
         accents = new AppAccents(this.context, this::appsChanged);
+        players = new Players(this.context);
     }
 
     /** The one bridge of this process, shared by every activity. */
@@ -1121,26 +1128,31 @@ final class Bridge {
 
     /**
      * Every other app's active notifications, one record each (EVT-04, EVT-05, ADR 0020): key,
-     * package, profile serial number, the app's name, title, text, post time and flags. None
-     * while the listener isn't connected yet; its connection reports itself. Null if the system
-     * couldn't list them. What they say crosses into Rust's memory only, and is never logged
-     * (EVT-13). Called from Rust.
+     * package, profile serial number, the app's name, title, text, post time and flags. A
+     * player's title and text are its track's and artist's, as its media session gives them,
+     * and its flags say what it is doing and offers (EVT-15, ADR 0051). None while the listener
+     * isn't connected yet; its connection reports itself. Null if the system couldn't list them.
+     * What they say crosses into Rust's memory only, and is never logged (EVT-13). Called from
+     * Rust.
      */
     String[] activeNotifications() {
         NotificationListener listener = NotificationListener.connected();
         if (listener == null) {
             notificationActions = Collections.emptyMap();
+            players.clear();
             return new String[0];
         }
         try {
             StatusBarNotification[] active = listener.getActiveNotifications();
             if (active == null) {
                 notificationActions = Collections.emptyMap();
+                players.clear();
                 return new String[0];
             }
             UserManager users = context.getSystemService(UserManager.class);
             Map<String, String> labels = new HashMap<>();
             Map<String, PendingIntent[]> actions = new HashMap<>();
+            Set<String> playing = new HashSet<>();
             List<String> fields = new ArrayList<>();
             for (StatusBarNotification posted : active) {
                 String packageName = posted.getPackageName();
@@ -1157,14 +1169,30 @@ final class Bridge {
                     label = appLabel(packageName, posted.getUser(), extras);
                     labels.put(app, label);
                 }
+                String title =
+                        text(extras, Notification.EXTRA_TITLE, Notification.EXTRA_TITLE_BIG);
+                String body = text(extras, Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT);
+                int flags = notificationFlags(posted, notification, extras);
+                // A player's: its session says what plays (EVT-15).
+                Players.Track track = players.read(posted.getKey(), extras);
+                if (track != null) {
+                    playing.add(posted.getKey());
+                    flags |= track.flags;
+                    if (!track.title.isEmpty()) {
+                        title = track.title;
+                    }
+                    if (!track.artist.isEmpty()) {
+                        body = track.artist;
+                    }
+                }
                 fields.add(posted.getKey());
                 fields.add(packageName);
                 fields.add(Long.toString(serial));
                 fields.add(label);
-                fields.add(text(extras, Notification.EXTRA_TITLE, Notification.EXTRA_TITLE_BIG));
-                fields.add(text(extras, Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT));
+                fields.add(title);
+                fields.add(body);
                 fields.add(Long.toString(posted.getPostTime()));
-                fields.add(Integer.toString(notificationFlags(posted, notification, extras)));
+                fields.add(Integer.toString(flags));
                 List<Notification.Action> offered = offeredActions(notification);
                 PendingIntent[] intents = new PendingIntent[offered.size()];
                 for (int i = 0; i < NOTIFICATION_ACTIONS; i++) {
@@ -1180,6 +1208,7 @@ final class Bridge {
                 }
             }
             notificationActions = actions;
+            players.keep(playing);
             return fields.toArray(new String[0]);
         } catch (RuntimeException e) {
             Log.w(TAG, "Couldn't read the notifications: " + e.getClass().getSimpleName());
@@ -1270,6 +1299,24 @@ final class Bridge {
         }
     }
 
+    /**
+     * Sends {@code control} to the media session of notification {@code key}'s player, as a
+     * button of the Now playing card was tapped (EVT-15): {@link Players#PLAY} to {@link
+     * Players#NEXT}. The player changes its state and says so. Returns null, or a {@link
+     * Problems} code if its session refused. Called from Rust.
+     */
+    String controlMedia(String key, int control) {
+        return players.control(key, control);
+    }
+
+    /**
+     * The art of the track notification {@code key}'s player plays, or null if its session
+     * gives none (EVT-15). Memory only (EVT-13).
+     */
+    Bitmap nowPlayingArt(String key) {
+        return players.art(key);
+    }
+
     /** The first of {@code keys} that holds text, or an empty string. */
     private static String text(Bundle extras, String... keys) {
         for (String key : keys) {
@@ -1283,8 +1330,12 @@ final class Bridge {
 
     /**
      * Whether the user can clear a notification, whether it is ongoing, and whether it
-     * summarises a bundle. Ongoing ones, which Events leaves out, are ongoing events such as a
-     * call, a foreground service's, media playback (even paused) and navigation (EVT-05).
+     * summarises a bundle. Ongoing ones, which Events leaves out of its list, are ongoing events
+     * such as a call, a foreground service's, media playback (even paused), which the Now
+     * playing card shows instead (EVT-15), and navigation (EVT-05). So are the ongoing
+     * activities that Samsung's System UI posts for its Now Bar, such as "MediaOngoingActivity"
+     * while media plays: they mirror ongoing notifications, carry no flag, and the system's
+     * shade doesn't list them either.
      */
     private static int notificationFlags(
             StatusBarNotification posted, Notification notification, Bundle extras) {
@@ -1297,7 +1348,8 @@ final class Bridge {
                 != 0
                 || Notification.CATEGORY_TRANSPORT.equals(notification.category)
                 || Notification.CATEGORY_NAVIGATION.equals(notification.category)
-                || extras.containsKey(Notification.EXTRA_MEDIA_SESSION);
+                || extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
+                || extras.containsKey(EXTRA_ONGOING_ACTIVITY);
         if (ongoing) {
             flags |= NOTIFICATION_ONGOING;
         }

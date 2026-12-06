@@ -27,7 +27,8 @@ use meegone_core_ui::tokens::alpha;
 use meegone_core_ui::{Dispatch, Latest, Rgb, Slot, View, tokens};
 use meegone_events_ui::EventsView;
 pub use meegone_events_ui::{
-    EventsListMode, EventsMenuFrame, EventsRow, NotificationMenuItem, RowTarget,
+    EventsListMode, EventsMenuFrame, EventsRow, MediaControl, NotificationMenuItem, NowPlayingCard,
+    RowTarget,
 };
 pub use meegone_lockimage_ui::{
     CardContent, CheckStatus, DailyImage, DetailsContent, PastAction, PastContent,
@@ -374,6 +375,10 @@ pub struct HomeFrame {
     /// The Events header (EVT-01, EVT-02): its revision, which changes whenever its text does,
     /// or `None` while Events isn't working, so it isn't drawn (ARCH-09).
     pub events_header: Option<u32>,
+    /// The Now playing card between the Events header and the list (EVT-15, ADR 0051): its
+    /// revision, which changes whenever the card does, or `None` while no player shows or
+    /// Events isn't working (ARCH-09). The host reads it with [`EventsView::now_playing`].
+    pub now_playing: Option<u32>,
     /// What shows below the Events header, or `None` while Events isn't working, so nothing
     /// does (ARCH-09).
     pub events_list: Option<EventsListFrame>,
@@ -802,10 +807,11 @@ impl ShellView {
         // Each feature's part of the frame is its own code, so a bug in it stops that feature
         // alone, which then shows nothing but its card (ARCH-09, ADR 0043).
         let events_store = shell.events();
-        let (events_header, events_list, events_menu) = events_store
+        let (events_header, now_playing, events_list, events_menu) = events_store
             .contain(|| {
                 let events = events_store.state();
                 let header = self.events.show_header(&events);
+                let now_playing = self.events.show_now_playing(&events, tokens);
                 let revision = self.events.show_list(&events, tokens);
                 let list = EventsListFrame {
                     mode: self.events.mode(),
@@ -817,7 +823,7 @@ impl ShellView {
                     .events_menu_open
                     .then(|| self.events.menu(&events))
                     .flatten();
-                (Some(header), Some(list), menu)
+                (Some(header), now_playing, Some(list), menu)
             })
             .unwrap_or_default();
         let image = shell.lockimage().contain(|| {
@@ -971,6 +977,7 @@ impl ShellView {
             settings_group: state.settings_group,
             hidden_apps: shell.apps_ready().then(|| self.hidden_apps.revision()),
             events_header,
+            now_playing,
             events_list,
             events_change: ten_thousandths(state.events_change.progress),
             events_menu,

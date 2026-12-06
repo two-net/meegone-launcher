@@ -38,9 +38,9 @@ pub use adapters::{
     SystemConfigAdapter, UsageAdapter, WallpaperAdapter,
 };
 pub use model::{
-    Access, App, AppCategory, AppId, DataError, ImageCrop, ImageJob, JobNetwork,
-    NOTIFICATION_ACTIONS, NetworkState, Notification, Profile, ProfileId, RecentUse, Rect, Rgb,
-    Screen, Shortcut, Size, TimeStyle, WallpaperMarker,
+    Access, App, AppCategory, AppId, DataError, ImageCrop, ImageJob, JobNetwork, MediaControl,
+    MediaPlayback, NOTIFICATION_ACTIONS, NetworkState, Notification, Profile, ProfileId, RecentUse,
+    Rect, Rgb, Screen, Shortcut, Size, TimeStyle, WallpaperMarker,
 };
 pub use problem::Problem;
 pub use settings::{

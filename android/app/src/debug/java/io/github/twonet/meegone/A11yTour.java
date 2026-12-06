@@ -143,9 +143,16 @@ final class A11yTour {
         }));
         steps.add(this::closeAll);
 
-        // Events, and a notification's menu.
+        // Events, with the Now playing card if something plays, and a notification's menu.
         steps.add(next -> goTo(EVENTS, next));
         steps.add(pages("Events", MAX_PAGES));
+        steps.add(next -> {
+            if (!views.auditNowPlaying().isShown()) {
+                // The pages above audited it if it showed; say when nothing played.
+                skip("Now playing card", "nothing playing");
+            }
+            next.run();
+        });
         steps.add(next -> {
             View row = views.auditEvents().rowAt(0);
             if (row == null) {

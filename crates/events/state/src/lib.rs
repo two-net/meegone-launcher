@@ -1,18 +1,22 @@
-//! Events state (SRS 4.3): the header with the date and the next alarm, and live notifications
-//! grouped by app, which the user opens, expands, dismisses and clears. Memory only (EVT-13).
+//! Events state (SRS 4.3): the header with the date and the next alarm, the player of the Now
+//! playing card, and live notifications grouped by app, which the user opens, expands, dismisses
+//! and clears. Memory only (EVT-13).
 //!
 //! The platform writes dates and times in the device's language and 12- or 24-hour setting;
 //! Events decides which to show (L10N-03, ADR 0019). Each group takes its app's label, accent
 //! and icon from the app catalogue (APPS-17, ADR 0002, ADR 0020). Opening a notification,
 //! removing one meant to disappear when opened, and what Dismiss and Clear take are decided
-//! here, and carried out through the adapter (ADR 0021).
+//! here, and carried out through the adapter (ADR 0021). Which player the Now playing card shows,
+//! and what its buttons send, are decided here too (EVT-15, ADR 0051).
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use meegone_core_data::{AppsAdapter, NotificationsAdapter, SystemConfigAdapter, TimeStyle};
-pub use meegone_core_state::{Access, App, AppId, Notification, ProfileId, Rect};
+pub use meegone_core_state::{
+    Access, App, AppId, MediaControl, MediaPlayback, Notification, ProfileId, Rect,
+};
 use meegone_core_state::{Problem, StateHolder};
 
 /// An alarm that rings within this long shows only its time; a later one also shows its
@@ -192,6 +196,28 @@ pub fn rows_came_or_went(before: &[RowKey], now: &[RowKey]) -> bool {
     kept.iter().any(Option::is_none) || kept.len() != before.len()
 }
 
+/// The player the Now playing card shows (EVT-15, ADR 0051): one notification standing for a
+/// media session, with its app named as a group names it. Its `Debug` output, like each
+/// [`Notification`]'s, leaves out the track (EVT-13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NowPlaying {
+    /// The app's name, as [`NotificationGroup::label`].
+    pub label: String,
+    /// The app in the grid, whose icon and accent the card shows when the track has no art.
+    pub app: Option<App>,
+    /// In a work profile, so screen readers say so (APPS-20, A11Y-01).
+    pub work: bool,
+    /// The player's notification. Its title is the track's, and its text the artist's.
+    pub notification: Notification,
+}
+
+impl NowPlaying {
+    /// What the player is doing and offers.
+    pub fn media(&self) -> MediaPlayback {
+        self.notification.media.unwrap_or_default()
+    }
+}
+
 /// One item of a notification's or a group's long-press menu (EVT-08), in the order it shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationMenuItem {
@@ -224,6 +250,9 @@ pub struct EventsState {
     pub header: EventsHeader,
     /// Without notification access, Events shows its explainer card (EVT-03).
     pub access: Access,
+    /// The player under the header, while one holds a media session's notification: the one
+    /// playing, or else the one posted last (EVT-15, ADR 0051). Shared, like `groups`.
+    pub now_playing: Option<Arc<NowPlaying>>,
     /// The group with the newest notification comes first (EVT-04). Shared, so the shell can
     /// tell cheaply when it changed.
     pub groups: Arc<[NotificationGroup]>,
@@ -326,7 +355,8 @@ pub enum EventsIntent {
     /// nothing.
     ChooseMenuItem(NotificationMenuItem),
     /// The user tapped Clear: every clearable notification shown goes (EVT-07). Ongoing ones
-    /// were never shown, so they stay (EVT-05, AC-12).
+    /// were never in the list, so they stay, the Now playing card's player among them (EVT-05,
+    /// AC-12).
     Clear,
     /// The clock moved on: each row's age is counted again, without reading the notifications
     /// (EVT-04, ADR 0046).
@@ -340,6 +370,16 @@ pub enum EventsIntent {
         action: usize,
         from: Option<Rect>,
     },
+    /// The user tapped the Now playing card, which is at `from` on the screen: its player opens
+    /// (EVT-15). Its notification stays, whatever it says, as only the player ends its session.
+    OpenPlayer {
+        from: Option<Rect>,
+    },
+    /// The user tapped one of the Now playing card's buttons: Play or Pause, whichever it
+    /// showed, Previous or Next (EVT-15). The player changes its state, and the card follows
+    /// when its notification says so. Previous or Next the player doesn't offer, or no player,
+    /// does nothing.
+    ControlMedia(MediaControl),
 }
 
 pub struct EventsHolder {
@@ -410,6 +450,7 @@ impl EventsHolder {
         self.state.access = access;
         if access == Access::Missing {
             self.set_groups(Vec::new());
+            self.set_now_playing(None);
             self.state.problem = None;
             return;
         }
@@ -420,14 +461,24 @@ impl EventsHolder {
                 } else {
                     self.catalogue()
                 };
+                let playing = now_playing(&active, catalogue);
                 let groups = group(active, catalogue);
                 self.set_groups(groups);
+                self.set_now_playing(playing);
                 self.state.problem = None;
             }
             Err(error) => {
                 self.set_groups(Vec::new());
+                self.set_now_playing(None);
                 self.state.problem = Some(error.problem());
             }
+        }
+    }
+
+    /// Keeps the shared player when nothing changed, so the shell sees no change.
+    fn set_now_playing(&mut self, playing: Option<NowPlaying>) {
+        if self.state.now_playing.as_deref() != playing.as_ref() {
+            self.state.now_playing = playing.map(Arc::new);
         }
     }
 
@@ -537,6 +588,42 @@ impl EventsHolder {
             .map(|error| error.problem());
     }
 
+    /// EVT-15: opens the player as its notification's content, never dismissing it.
+    fn open_player(&mut self, from: Option<Rect>) {
+        self.state.problem = None;
+        let Some(player) = self.state.now_playing.clone() else {
+            return;
+        };
+        self.state.problem = self
+            .notifications
+            .open(&player.notification.key, from)
+            .err()
+            .map(|error| error.problem());
+    }
+
+    /// EVT-15: Play and Pause go as the button said, as the card showed it a moment ago;
+    /// Previous and Next only when the player offers them.
+    fn control_media(&mut self, control: MediaControl) {
+        self.state.problem = None;
+        let Some(player) = self.state.now_playing.clone() else {
+            return;
+        };
+        let media = player.media();
+        let offered = match control {
+            MediaControl::Play | MediaControl::Pause => true,
+            MediaControl::Previous => media.can_previous,
+            MediaControl::Next => media.can_next,
+        };
+        if !offered {
+            return;
+        }
+        self.state.problem = self
+            .notifications
+            .control_media(&player.notification.key, control)
+            .err()
+            .map(|error| error.problem());
+    }
+
     /// EVT-08: a row that no longer shows has no menu.
     fn open_menu(&mut self, target: RowTarget) {
         if let Some(items) = menu_items(&self.state, &target) {
@@ -610,6 +697,8 @@ impl StateHolder for EventsHolder {
             EventsIntent::Clear => self.clear(),
             EventsIntent::Tick => self.state.now_ms = self.system.now_ms(),
             EventsIntent::Act { row, action, from } => self.act(&row, action, from),
+            EventsIntent::OpenPlayer { from } => self.open_player(from),
+            EventsIntent::ControlMedia(control) => self.control_media(control),
         }
     }
 
@@ -650,11 +739,35 @@ fn dismissal(group: &NotificationGroup, chosen: impl Fn(&Notification) -> bool) 
     keys
 }
 
+/// The player for the Now playing card among `active` (EVT-15, ADR 0051): the one playing, or
+/// else the one posted last, then by key, so the choice is stable. Named as [`group`] names its
+/// app.
+fn now_playing(active: &[Notification], catalogue: &[App]) -> Option<NowPlaying> {
+    let order = |n: &Notification| {
+        let playing = n.media.is_some_and(|media| media.playing);
+        (Reverse(playing), Reverse(n.posted_at_ms), n.key.clone())
+    };
+    let player = active
+        .iter()
+        .filter(|n| n.media.is_some())
+        .min_by_key(|n| order(n))?;
+    let mut group = new_group(player.clone(), catalogue);
+    Some(NowPlaying {
+        label: group.label,
+        app: group.app,
+        work: group.work,
+        notification: group.notifications.swap_remove(0),
+    })
+}
+
 /// Groups notifications by app, newest group first, leaving out ongoing ones (EVT-04, EVT-05).
-/// Each group takes its app's label and accent from `catalogue`, or the system's name for an
-/// app that isn't in it.
+/// A player is ongoing, and shows only in the Now playing card (EVT-15). Each group takes its
+/// app's label and accent from `catalogue`, or the system's name for an app that isn't in it.
 fn group(active: Vec<Notification>, catalogue: &[App]) -> Vec<NotificationGroup> {
-    let mut shown: Vec<Notification> = active.into_iter().filter(|n| !n.ongoing).collect();
+    let mut shown: Vec<Notification> = active
+        .into_iter()
+        .filter(|n| !n.ongoing && n.media.is_none())
+        .collect();
     // Newest first; the keys keep notifications posted at the same moment in one order.
     shown.sort_by(|a, b| (Reverse(a.posted_at_ms), &a.key).cmp(&(Reverse(b.posted_at_ms), &b.key)));
 
@@ -1827,7 +1940,8 @@ mod tests {
 
     #[test]
     fn clear_takes_every_clearable_notification_in_one_request() {
-        // EVT-07, AC-12: ongoing ones were never shown, and those that can't be cleared stay.
+        // EVT-07, AC-12: ongoing ones were never in the list, the Now playing card's player among
+        // them (EVT-15), and those that can't be cleared stay.
         let fakes = Fakes::default();
         showing(
             &fakes,
@@ -1844,6 +1958,10 @@ mod tests {
                     ..notification("s1", "system", 50, false)
                 },
                 notification("p1", "player", 60, true),
+                Notification {
+                    clearable: true,
+                    ..fakes::playing("np", "music")
+                },
             ],
         );
         let mut holder = holder(&fakes);
@@ -1867,7 +1985,247 @@ mod tests {
             .iter()
             .map(|n| n.key.clone())
             .collect();
-        assert_eq!(left, ["s1", "p1"]);
+        assert_eq!(left, ["s1", "p1", "np"]);
+        assert!(holder.state().now_playing.is_some(), "the player stays");
+    }
+
+    /// The key of the Now playing card's player, if one shows.
+    fn player(holder: &EventsHolder) -> Option<String> {
+        let playing = holder.state().now_playing.as_ref();
+        playing.map(|player| player.notification.key.clone())
+    }
+
+    fn paused(key: &str, package: &str, posted_at_ms: u64) -> Notification {
+        Notification {
+            posted_at_ms,
+            media: Some(MediaPlayback::default()),
+            ..fakes::playing(key, package)
+        }
+    }
+
+    #[test]
+    fn a_player_shows_in_the_now_playing_card_and_not_in_the_list() {
+        // EVT-05, EVT-15
+        let fakes = Fakes::default();
+        *fakes.apps.apps.lock().unwrap() = vec![app("music", "Music")];
+        showing(
+            &fakes,
+            vec![
+                fakes::playing("p1", "music"),
+                notification("m1", "mail", 10, false),
+                notification("n1", "maps", 20, true),
+            ],
+        );
+        let mut holder = holder(&fakes);
+
+        holder.handle(EventsIntent::Refresh);
+
+        assert_eq!(shown(&holder), [("mail".into(), vec!["m1".into()])]);
+        let playing = holder.state().now_playing.clone().unwrap();
+        assert_eq!(playing.notification.key, "p1");
+        assert_eq!(playing.label, "Music");
+        assert_eq!(playing.app, Some(app("music", "Music")));
+        assert_eq!(playing.notification.title, "Track");
+        assert_eq!(playing.notification.text, "Artist");
+        assert!(playing.media().playing);
+    }
+
+    #[test]
+    fn the_player_playing_shows_before_one_paused_later() {
+        // EVT-15: the one playing, or else the one posted last.
+        let fakes = Fakes::default();
+        showing(
+            &fakes,
+            vec![
+                paused("p2", "podcasts", 30),
+                Notification {
+                    posted_at_ms: 10,
+                    ..fakes::playing("p1", "music")
+                },
+                paused("p3", "radio", 20),
+            ],
+        );
+        let mut holder = holder(&fakes);
+        holder.handle(EventsIntent::Refresh);
+        assert_eq!(player(&holder).as_deref(), Some("p1"));
+
+        fakes.notifications.active.lock().unwrap().remove(1);
+        holder.handle(EventsIntent::RefreshNotifications);
+        assert_eq!(player(&holder).as_deref(), Some("p2"));
+
+        fakes.notifications.active.lock().unwrap().clear();
+        holder.handle(EventsIntent::RefreshNotifications);
+        assert_eq!(
+            player(&holder),
+            None,
+            "the card goes with the player's notification"
+        );
+    }
+
+    #[test]
+    fn the_player_is_kept_while_nothing_about_it_changed() {
+        // The shell compares it by pointer, as it does the groups.
+        let fakes = Fakes::default();
+        showing(
+            &fakes,
+            vec![
+                fakes::playing("p1", "music"),
+                notification("m1", "mail", 10, false),
+            ],
+        );
+        let mut holder = holder(&fakes);
+        holder.handle(EventsIntent::Refresh);
+        let before = holder.state().now_playing.clone().unwrap();
+
+        fakes
+            .notifications
+            .active
+            .lock()
+            .unwrap()
+            .push(notification("c1", "chat", 20, false));
+        holder.handle(EventsIntent::RefreshNotifications);
+        let after = holder.state().now_playing.clone().unwrap();
+        assert!(Arc::ptr_eq(&before, &after));
+
+        fakes.notifications.active.lock().unwrap()[0].title = "Next track".into();
+        holder.handle(EventsIntent::RefreshNotifications);
+        let changed = holder.state().now_playing.clone().unwrap();
+        assert!(!Arc::ptr_eq(&after, &changed));
+        assert_eq!(changed.notification.title, "Next track");
+    }
+
+    #[test]
+    fn without_access_or_when_notifications_cant_be_read_no_player_shows() {
+        // EVT-03, REL-01
+        let fakes = Fakes::default();
+        showing(&fakes, vec![fakes::playing("p1", "music")]);
+        let mut holder = holder(&fakes);
+        holder.handle(EventsIntent::Refresh);
+        assert!(holder.state().now_playing.is_some());
+
+        *fakes.notifications.error.lock().unwrap() =
+            Some(DataError::Failed(Problem::NotificationsUnreadable));
+        holder.handle(EventsIntent::RefreshNotifications);
+        assert_eq!(player(&holder), None);
+
+        *fakes.notifications.error.lock().unwrap() = None;
+        holder.handle(EventsIntent::RefreshNotifications);
+        assert!(holder.state().now_playing.is_some());
+
+        *fakes.notifications.access.lock().unwrap() = Access::Missing;
+        holder.handle(EventsIntent::RefreshNotifications);
+        assert_eq!(player(&holder), None);
+    }
+
+    fn controlled(fakes: &Fakes) -> Vec<(String, MediaControl)> {
+        fakes.notifications.controlled.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn pause_and_play_go_to_the_player_which_says_when_it_changed() {
+        // EVT-15
+        let fakes = Fakes::default();
+        showing(&fakes, vec![fakes::playing("p1", "music")]);
+        let mut holder = holder(&fakes);
+        holder.handle(EventsIntent::Refresh);
+
+        holder.handle(EventsIntent::ControlMedia(MediaControl::Pause));
+        assert_eq!(controlled(&fakes), [("p1".into(), MediaControl::Pause)]);
+        assert!(
+            holder.state().now_playing.as_ref().unwrap().media().playing,
+            "until it says"
+        );
+
+        holder.handle(EventsIntent::RefreshNotifications);
+        assert!(!holder.state().now_playing.as_ref().unwrap().media().playing);
+        holder.handle(EventsIntent::ControlMedia(MediaControl::Play));
+        assert_eq!(controlled(&fakes)[1], ("p1".into(), MediaControl::Play));
+        assert_eq!(holder.state().problem, None);
+    }
+
+    #[test]
+    fn previous_and_next_go_only_when_the_player_offers_them() {
+        // EVT-15
+        let fakes = Fakes::default();
+        showing(
+            &fakes,
+            vec![Notification {
+                media: Some(MediaPlayback {
+                    playing: true,
+                    can_previous: false,
+                    can_next: true,
+                }),
+                ..fakes::playing("p1", "music")
+            }],
+        );
+        let mut holder = holder(&fakes);
+        holder.handle(EventsIntent::Refresh);
+
+        holder.handle(EventsIntent::ControlMedia(MediaControl::Previous));
+        holder.handle(EventsIntent::ControlMedia(MediaControl::Next));
+
+        assert_eq!(controlled(&fakes), [("p1".into(), MediaControl::Next)]);
+    }
+
+    #[test]
+    fn with_no_player_the_cards_buttons_and_tap_do_nothing() {
+        let fakes = Fakes::default();
+        showing(&fakes, vec![notification("m1", "mail", 10, false)]);
+        let mut holder = holder(&fakes);
+        holder.handle(EventsIntent::Refresh);
+
+        holder.handle(EventsIntent::ControlMedia(MediaControl::Pause));
+        holder.handle(EventsIntent::OpenPlayer { from: None });
+
+        assert!(controlled(&fakes).is_empty());
+        assert!(fakes.notifications.opened.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn opening_the_player_never_dismisses_its_notification() {
+        // EVT-15, ANIM-08: only the player ends its session.
+        let fakes = Fakes::default();
+        showing(
+            &fakes,
+            vec![Notification {
+                clearable: true,
+                auto_cancel: true,
+                ..fakes::playing("p1", "music")
+            }],
+        );
+        let mut holder = holder(&fakes);
+        holder.handle(EventsIntent::Refresh);
+        let from = Some(Rect {
+            left: 16,
+            top: 200,
+            right: 344,
+            bottom: 272,
+        });
+
+        holder.handle(EventsIntent::OpenPlayer { from });
+
+        assert_eq!(*fakes.notifications.opened.lock().unwrap(), ["p1"]);
+        assert_eq!(*fakes.notifications.opened_from.lock().unwrap(), [from]);
+        assert!(dismissed(&fakes).is_empty());
+        assert_eq!(holder.state().problem, None);
+    }
+
+    #[test]
+    fn a_command_the_player_cant_take_says_so() {
+        // EVT-15: as an action the app withdrew (EVT-14).
+        let fakes = Fakes::default();
+        showing(&fakes, vec![fakes::playing("p1", "music")]);
+        let mut holder = holder(&fakes);
+        holder.handle(EventsIntent::Refresh);
+        *fakes.notifications.action_error.lock().unwrap() =
+            Some(DataError::Failed(Problem::NotificationActionUnavailable));
+
+        holder.handle(EventsIntent::ControlMedia(MediaControl::Next));
+
+        assert_eq!(
+            holder.state().problem,
+            Some(Problem::NotificationActionUnavailable)
+        );
     }
 
     #[test]

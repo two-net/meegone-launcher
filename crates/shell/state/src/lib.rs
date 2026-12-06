@@ -474,6 +474,9 @@ pub struct HomeShell {
     seen_groups: Arc<[NotificationGroup]>,
     seen_expanded: Option<GroupId>,
     seen_rows: Vec<RowKey>,
+    /// Whether the Now playing card showed as of the last intent, to tell when it came or went
+    /// (EVT-15, ANIM-20).
+    seen_playing: bool,
     /// Setup's step as of the last intent, to tell when it moves on or ends (ONB-01).
     seen_setup: Option<SetupStep>,
     /// What comes and goes over the home views (ADR 0045), and whether the host shows a
@@ -539,6 +542,7 @@ impl HomeShell {
             seen_groups: Arc::new([]),
             seen_expanded: None,
             seen_rows: Vec::new(),
+            seen_playing: false,
             seen_setup: None,
             presences: PresenceMotions::default(),
             setup_motion: SetupMotion::default(),
@@ -611,6 +615,7 @@ impl HomeShell {
             .events
             .contain(|| events.row_keys())
             .unwrap_or_default();
+        shell.seen_playing = events.now_playing.is_some();
         // A fresh install starts in setup, at Welcome (ONB-01).
         shell.seen_setup = shell.setup_step();
         shell.state.setup_open = shell.setup_shown();
@@ -1302,9 +1307,15 @@ impl HomeShell {
 
     /// When Events' rows came or went, as notifications came and went or a group expanded or
     /// collapsed, its list moves to its new rows (ANIM-20, EVT-06). A group whose count alone
-    /// changed moves nothing.
+    /// changed moves nothing. The Now playing card coming or going moves the list below it the
+    /// same way, and a new track moves nothing (EVT-15).
     fn keep_events_in_step(&mut self) {
         let events = self.events.state();
+        let playing = events.now_playing.is_some();
+        if playing != self.seen_playing {
+            self.seen_playing = playing;
+            self.events_change.start(self.carousel.animation_scale());
+        }
         if Arc::ptr_eq(&events.groups, &self.seen_groups) && events.expanded == self.seen_expanded {
             return;
         }
@@ -2327,12 +2338,12 @@ mod tests {
     use meegone_apps_data::{Layout as SavedLayout, LayoutEntry, LayoutStore};
     use meegone_apps_state::{AppMenuItem, Bounds, FolderId, GridItem, GridLayout};
     use meegone_core_data::fakes::{
-        FakeApps, FakeNotifications, Fakes, app, app_id, notification, used,
+        self, FakeApps, FakeNotifications, Fakes, app, app_id, notification, used,
     };
     use meegone_core_data::{
-        App, AppId, AppsAdapter, DataError, ImageCrop, Notification, NotificationsAdapter,
-        PersistentSettingsStore, Profile, ProfileId, RecentUse, RecentWindow, Rect, Screen,
-        Settings, Shortcut, UsageAdapter, WallpaperAdapter, WallpaperMarker,
+        App, AppId, AppsAdapter, DataError, ImageCrop, MediaControl, Notification,
+        NotificationsAdapter, PersistentSettingsStore, Profile, ProfileId, RecentUse, RecentWindow,
+        Rect, Screen, Settings, Shortcut, UsageAdapter, WallpaperAdapter, WallpaperMarker,
     };
     use meegone_core_state::Problem;
     use meegone_core_state::motion::{DRAG_LIFT_SCALE, ICON_PRESS_SCALE};
@@ -2730,6 +2741,45 @@ mod tests {
         // Covered, nothing ticks.
         shell.dispatch(ShellIntent::OpenSettings);
         assert_eq!(shell.next_tick_ms(), None);
+    }
+
+    #[test]
+    fn the_now_playing_card_coming_and_going_moves_the_list_and_a_new_track_doesnt() {
+        // EVT-15, ANIM-20
+        let fakes = Fakes::after_setup();
+        *fakes.notifications.access.lock().unwrap() = Access::Granted;
+        *fakes.notifications.active.lock().unwrap() = vec![notification("m1", "mail")];
+        let mut shell = HomeShell::compose(fakes.platform());
+        assert!(!shell.state().events_change.animating);
+
+        fakes
+            .notifications
+            .active
+            .lock()
+            .unwrap()
+            .push(fakes::playing("p1", "music"));
+        shell.dispatch(ShellIntent::NotificationsChanged);
+        assert!(shell.events().state().now_playing.is_some());
+        assert!(shell.state().events_change.animating, "the card comes in");
+        let mut at = 1_000;
+        shell.dispatch(ShellIntent::Frame(ms(at)));
+        while shell.state().events_change.animating {
+            at += 8;
+            shell.dispatch(ShellIntent::Frame(ms(at)));
+        }
+        assert_eq!(at, 1_200);
+
+        fakes.notifications.active.lock().unwrap()[1].title = "Next track".into();
+        shell.dispatch(ShellIntent::NotificationsChanged);
+        assert!(
+            !shell.state().events_change.animating,
+            "a new track moves nothing"
+        );
+
+        fakes.notifications.active.lock().unwrap().truncate(1);
+        shell.dispatch(ShellIntent::NotificationsChanged);
+        assert!(shell.events().state().now_playing.is_none());
+        assert!(shell.state().events_change.animating, "the card goes");
     }
 
     #[test]
@@ -3228,6 +3278,10 @@ mod tests {
             from: Option<Rect>,
         ) -> Result<(), DataError> {
             self.0.perform_action(key, action, from)
+        }
+
+        fn control_media(&self, key: &str, control: MediaControl) -> Result<(), DataError> {
+            self.0.control_media(key, control)
         }
     }
 
@@ -5514,6 +5568,10 @@ mod tests {
             from: Option<Rect>,
         ) -> Result<(), DataError> {
             self.0.perform_action(key, action, from)
+        }
+
+        fn control_media(&self, key: &str, control: MediaControl) -> Result<(), DataError> {
+            self.0.control_media(key, control)
         }
     }
 

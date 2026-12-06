@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use meegone_core_ui::tokens::{DARK, LIGHT};
-use meegone_events_state::{App, GroupId, Notification, NotificationMenu};
+use meegone_events_state::{App, GroupId, MediaPlayback, Notification, NotificationMenu};
 
 use super::*;
 
@@ -40,6 +40,7 @@ fn notification(key: &str, package: &str, posted_at_ms: u64) -> Notification {
         summary: false,
         auto_cancel: false,
         actions: Vec::new(),
+        media: None,
     }
 }
 
@@ -598,4 +599,187 @@ fn a_row_that_stands_for_one_notification_offers_its_actions_and_a_tap_acts() {
         }
     );
     assert_eq!((*action, *from), (1, Some(pill)));
+}
+
+/// A player of `app`'s, if given, playing "Northern Lights" by "Aurora Quartet".
+fn player(app: Option<App>, key: &str, media: MediaPlayback) -> NowPlaying {
+    NowPlaying {
+        label: app.as_ref().map_or("music".into(), |app| app.label.clone()),
+        app,
+        work: false,
+        notification: Notification {
+            title: "Northern Lights".into(),
+            text: "Aurora Quartet".into(),
+            clearable: false,
+            ongoing: true,
+            media: Some(media),
+            ..notification(key, "mail", 10)
+        },
+    }
+}
+
+const PLAYING: MediaPlayback = MediaPlayback {
+    playing: true,
+    can_previous: true,
+    can_next: true,
+};
+
+fn playing(now_playing: NowPlaying) -> EventsState {
+    EventsState {
+        now_playing: Some(Arc::new(now_playing)),
+        ..state(Access::Granted, Vec::new())
+    }
+}
+
+#[test]
+fn the_now_playing_card_shows_the_player_its_track_and_what_it_offers() {
+    // EVT-15, EVT-09
+    let (mut view, _) = view();
+    assert_eq!(view.show_now_playing(&EventsState::default(), &LIGHT), None);
+    assert!(view.now_playing().is_none());
+
+    let shown = view.show_now_playing(
+        &playing(player(
+            Some(mail()),
+            "p1",
+            MediaPlayback {
+                can_previous: false,
+                ..PLAYING
+            },
+        )),
+        &LIGHT,
+    );
+
+    assert!(shown.is_some());
+    let card = view.now_playing().unwrap();
+    assert_eq!(card.key, "p1");
+    assert_eq!(card.label, "Mail");
+    assert_eq!(card.activity.as_deref(), Some("mail.Inbox"));
+    assert_eq!(card.accent, LIGHT.app_marker(mail().accent));
+    assert_eq!(card.title, "Northern Lights");
+    assert_eq!(card.artist, "Aurora Quartet");
+    assert!(card.playing && !card.previous && card.next);
+}
+
+#[test]
+fn the_card_changes_its_revision_only_when_it_changes() {
+    // EVT-15, ANIM-20
+    let (mut view, _) = view();
+    let state = playing(player(None, "p1", PLAYING));
+    let first = view.show_now_playing(&state, &LIGHT);
+    assert_eq!(view.show_now_playing(&state, &LIGHT), first);
+    let read_again = playing(player(None, "p1", PLAYING));
+    assert_eq!(
+        view.show_now_playing(&read_again, &LIGHT),
+        first,
+        "the same card"
+    );
+
+    let paused = playing(player(None, "p1", MediaPlayback::default()));
+    let second = view.show_now_playing(&paused, &LIGHT);
+    assert_ne!(second, first);
+    assert!(!view.now_playing().unwrap().playing);
+
+    let dark = view.show_now_playing(&paused, &DARK);
+    assert_ne!(dark, second, "the marker is drawn in the theme");
+    assert_eq!(view.now_playing().unwrap().accent, DARK.text_secondary);
+
+    assert_eq!(view.show_now_playing(&EventsState::default(), &DARK), None);
+}
+
+#[test]
+fn tapping_the_card_opens_its_player_while_it_shows_that_player() {
+    // EVT-15, ANIM-08
+    let (mut view, sent) = view();
+    let first = view
+        .show_now_playing(&playing(player(None, "p1", PLAYING)), &LIGHT)
+        .unwrap();
+    let from = Rect {
+        left: 16,
+        top: 200,
+        right: 344,
+        bottom: 272,
+    };
+
+    // The same player, paused since: still that player.
+    view.show_now_playing(
+        &playing(player(None, "p1", MediaPlayback::default())),
+        &LIGHT,
+    );
+    assert!(view.now_playing_tapped(first, from));
+    assert!(matches!(
+        sent.borrow().as_slice(),
+        [EventsIntent::OpenPlayer { from: Some(at) }] if *at == from
+    ));
+
+    // Another player now: the card that was tapped has gone.
+    view.show_now_playing(&playing(player(None, "p2", PLAYING)), &LIGHT);
+    assert!(!view.now_playing_tapped(first, from));
+    assert!(!view.media_tapped(first, MediaControl::Pause));
+    assert_eq!(sent.borrow().len(), 1);
+}
+
+#[test]
+fn a_quick_second_next_still_counts_after_the_first_changed_the_track() {
+    // EVT-15
+    let (mut view, sent) = view();
+    let first = view
+        .show_now_playing(&playing(player(None, "p1", PLAYING)), &LIGHT)
+        .unwrap();
+    assert!(view.media_tapped(first, MediaControl::Next));
+
+    let mut next_track = player(None, "p1", PLAYING);
+    next_track.notification.title = "Polar Night".into();
+    view.show_now_playing(&playing(next_track), &LIGHT);
+    assert!(view.media_tapped(first, MediaControl::Next));
+
+    assert!(matches!(
+        sent.borrow().as_slice(),
+        [
+            EventsIntent::ControlMedia(MediaControl::Next),
+            EventsIntent::ControlMedia(MediaControl::Next)
+        ]
+    ));
+}
+
+#[test]
+fn the_cards_buttons_send_only_what_the_player_offers() {
+    // EVT-15
+    let (mut view, sent) = view();
+    let shown = view
+        .show_now_playing(
+            &playing(player(
+                None,
+                "p1",
+                MediaPlayback {
+                    playing: false,
+                    can_previous: false,
+                    can_next: false,
+                },
+            )),
+            &LIGHT,
+        )
+        .unwrap();
+
+    assert!(!view.media_tapped(shown, MediaControl::Previous));
+    assert!(!view.media_tapped(shown, MediaControl::Next));
+    assert!(view.media_tapped(shown, MediaControl::Play));
+
+    assert!(matches!(
+        sent.borrow().as_slice(),
+        [EventsIntent::ControlMedia(MediaControl::Play)]
+    ));
+}
+
+#[test]
+fn the_card_never_prints_the_track() {
+    // EVT-13
+    let (mut view, _) = view();
+    view.show_now_playing(&playing(player(Some(mail()), "p1", PLAYING)), &LIGHT);
+
+    let printed = format!("{:?}", view.now_playing());
+
+    assert!(printed.contains("Mail"));
+    assert!(!printed.contains("Northern Lights"));
+    assert!(!printed.contains("Aurora Quartet"));
 }

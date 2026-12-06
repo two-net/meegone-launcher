@@ -167,7 +167,7 @@ pub struct Notification {
     pub text: String,
     pub posted_at_ms: u64,
     pub clearable: bool,
-    /// Media playback, navigation or a running service (EVT-05).
+    /// Media playback, navigation or a running service: never in Events' list (EVT-05).
     pub ongoing: bool,
     /// A summary the app posts for a bundle of its notifications, which stand for themselves
     /// (EVT-04).
@@ -178,6 +178,31 @@ pub struct Notification {
     /// app's order: at most [`NOTIFICATION_ACTIONS`], and only those that need no typed reply
     /// (EVT-14, ADR 0046). Memory only, like its title and text (EVT-13).
     pub actions: Vec<String>,
+    /// What its player is doing, when it stands for a media session: it shows in the Now
+    /// playing card, not the list, its title and text then being the track's (EVT-15, ADR
+    /// 0051). `None` for any other notification.
+    pub media: Option<MediaPlayback>,
+}
+
+/// What a player's media session is doing and offers, as the Now playing card shows it
+/// (EVT-15, ADR 0051). It holds no content, only the session's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MediaPlayback {
+    /// Playing, or about to: Play/Pause offers Pause. Paused or stopped offers Play.
+    pub playing: bool,
+    /// The session offers skipping to the previous track.
+    pub can_previous: bool,
+    /// The session offers skipping to the next track.
+    pub can_next: bool,
+}
+
+/// A command for a player's media session, from the Now playing card's buttons (EVT-15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaControl {
+    Play,
+    Pause,
+    Previous,
+    Next,
 }
 
 /// The most actions Events offers under a notification (EVT-14).
@@ -198,6 +223,7 @@ impl fmt::Debug for Notification {
             .field("summary", &self.summary)
             .field("auto_cancel", &self.auto_cancel)
             .field("actions", &self.actions.len())
+            .field("media", &self.media)
             .finish()
     }
 }
@@ -389,6 +415,7 @@ mod tests {
             summary: false,
             auto_cancel: true,
             actions: vec!["Reply to Anna".into()],
+            media: None,
         };
 
         let printed = format!("{notification:?}");
@@ -397,6 +424,36 @@ mod tests {
         assert!(printed.contains("com.example.chat"));
         assert!(!printed.contains("Anna"));
         assert!(!printed.contains("See you at eight"));
+    }
+
+    #[test]
+    fn a_players_debug_output_leaves_out_the_track() {
+        // EVT-13, EVT-15: a player's title and text are the track's and its artist's.
+        let notification = Notification {
+            key: "p1".into(),
+            profile: ProfileId(0),
+            package: "com.example.player".into(),
+            app_label: "Player".into(),
+            title: "Northern Lights".into(),
+            text: "Aurora Quartet".into(),
+            posted_at_ms: 1,
+            clearable: false,
+            ongoing: true,
+            summary: false,
+            auto_cancel: false,
+            actions: Vec::new(),
+            media: Some(MediaPlayback {
+                playing: true,
+                can_previous: false,
+                can_next: true,
+            }),
+        };
+
+        let printed = format!("{notification:?}");
+
+        assert!(printed.contains("playing: true"));
+        assert!(!printed.contains("Northern Lights"));
+        assert!(!printed.contains("Aurora Quartet"));
     }
 
     #[test]

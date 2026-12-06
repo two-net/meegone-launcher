@@ -7,12 +7,13 @@
 //!
 //! The records hold notification content, so nothing here logs or keeps them (EVT-13).
 
-use crate::model::{NOTIFICATION_ACTIONS, Notification, ProfileId};
+use crate::model::{MediaPlayback, NOTIFICATION_ACTIONS, Notification, ProfileId};
 
 /// `activeNotifications()`: key, package, the profile's serial number, the app's name as the
 /// system gives it, title, text, when it was posted in decimal milliseconds since the Unix
 /// epoch, [`notification_flag`]s, and the titles of its first and second actions Events can
-/// perform, each empty or `null` when there is none (EVT-14).
+/// perform, each empty or `null` when there is none (EVT-14). A player's title and text are its
+/// track's and artist's, as its media session gives them (EVT-15).
 pub(crate) const NOTIFICATION_FIELDS: usize = 8 + NOTIFICATION_ACTIONS;
 
 /// The flags of one notification.
@@ -25,6 +26,15 @@ pub(crate) mod notification_flag {
     pub const SUMMARY: u32 = 4;
     /// Meant to disappear when opened (EVT-06).
     pub const AUTO_CANCEL: u32 = 8;
+    /// It stands for a media session, a player's: the Now playing card shows it (EVT-15). The
+    /// three flags after it mean something only with it.
+    pub const MEDIA: u32 = 16;
+    /// The player is playing, or about to (EVT-15).
+    pub const PLAYING: u32 = 32;
+    /// The player offers skipping to the previous track (EVT-15).
+    pub const MEDIA_PREVIOUS: u32 = 64;
+    /// The player offers skipping to the next track (EVT-15).
+    pub const MEDIA_NEXT: u32 = 128;
 }
 
 /// The notifications in `fields`, in order.
@@ -74,6 +84,11 @@ fn notification(record: &[Option<String>]) -> Option<Notification> {
             .map(trimmed)
             .take_while(|title| !title.is_empty())
             .collect(),
+        media: (flags & notification_flag::MEDIA != 0).then_some(MediaPlayback {
+            playing: flags & notification_flag::PLAYING != 0,
+            can_previous: flags & notification_flag::MEDIA_PREVIOUS != 0,
+            can_next: flags & notification_flag::MEDIA_NEXT != 0,
+        }),
     })
 }
 
@@ -154,6 +169,7 @@ mod tests {
                     summary: false,
                     auto_cancel: true,
                     actions: vec!["Reply".into(), "Mark as read".into()],
+                    media: None,
                 },
                 Notification {
                     key: "10|player|7|null|10002".into(),
@@ -168,7 +184,41 @@ mod tests {
                     summary: true,
                     auto_cancel: false,
                     actions: Vec::new(),
+                    media: None,
                 },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_players_flags_say_what_it_is_doing_and_offers() {
+        // EVT-15: MEDIA | ONGOING, then PLAYING, MEDIA_PREVIOUS and MEDIA_NEXT.
+        let mut values = with(7, Some("18"));
+        values.extend(with(7, Some("242")));
+        values.extend(with(7, Some("146")));
+        // Without MEDIA, the others mean nothing.
+        values.extend(with(7, Some("226")));
+
+        let media: Vec<_> = notifications(&fields(&values))
+            .into_iter()
+            .map(|notification| notification.media)
+            .collect();
+
+        assert_eq!(
+            media,
+            [
+                Some(MediaPlayback::default()),
+                Some(MediaPlayback {
+                    playing: true,
+                    can_previous: true,
+                    can_next: true,
+                }),
+                Some(MediaPlayback {
+                    playing: false,
+                    can_previous: false,
+                    can_next: true,
+                }),
+                None,
             ]
         );
     }

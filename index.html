@@ -149,6 +149,19 @@ svg{display:block;flex:none}
 .nitem .ntime{position:absolute;right:14px;top:9px;font-size:12px;color:var(--fg-2)}
 .nitem .ntitle{padding-right:48px}
 .ev-empty{padding:18px 20px 6px;color:var(--fg-2);font-size:15px}
+.np-wrap{overflow:hidden;padding:10px 12px 0}
+.nowplay{margin-bottom:4px}
+.nowplay::before{top:10px;height:48px}
+.np{display:grid;grid-template-columns:1fr auto;align-items:center}
+.np-open{display:flex;align-items:center;gap:12px;min-width:0;padding:10px 4px 10px 16px;border:0;background:none;color:inherit;font:inherit;text-align:left}
+.np-art{flex:none;width:48px;height:48px;border-radius:8px;background:radial-gradient(circle at 30% 30%,rgba(255,255,255,.5),transparent 40%),linear-gradient(135deg,var(--c1),#2a1a5e)}
+.np-txt{display:block;min-width:0}
+.np-txt>span{display:block}
+.np .ntext{-webkit-line-clamp:1}
+.np-ctl{display:flex;padding-right:4px}
+.np-ctl button{width:44px;height:48px;border:0;border-radius:24px;background:none;color:var(--fg);display:grid;place-items:center}
+.np-ctl svg{width:24px;height:24px}
+.np-open:active,.np-ctl button:active{background:var(--press)}
 .imgcard{display:block;width:calc(100% - 24px);margin:0 12px 90px;padding:0;border:0;border-radius:14px;overflow:hidden;background:var(--surface);text-align:left}
 .thumb{position:relative;display:block;height:150px;background:#222 center 42%/cover no-repeat}
 .imeta{display:block;padding:12px 14px 14px}
@@ -437,6 +450,14 @@ kbd{font:600 11px/1 ui-monospace,Menlo,Consolas,monospace;padding:2px 5px;border
                 <h4>See your notifications here</h4>
                 <p>Events lists your notifications, grouped by app. MeeGone reads them on the device only.</p>
                 <button type="button" class="btn" data-act="grant-notif">Allow notification access</button>
+              </div>
+              <div class="np-wrap" id="evNowPlay" hidden>
+                <div class="ngroup nowplay" id="npCard">
+                  <div class="np">
+                    <button type="button" class="np-open" data-act="np-open" id="npOpen"><span class="np-art"></span><span class="np-txt"><span class="ntitle" id="npTrack"></span><span class="ntext" id="npArtist"></span></span></button>
+                    <span class="np-ctl"><button type="button" data-act="np-prev" id="npPrev" aria-label="Previous track"><span data-glyph="prev"></span></button><button type="button" data-act="np-toggle" id="npToggle"></button><button type="button" data-act="np-next" id="npNext" aria-label="Next track"><span data-glyph="next"></span></button></span>
+                  </div>
+                </div>
               </div>
               <div class="sec" id="evNotifSec"><span>Notifications</span><button type="button" data-act="clear-notifs" id="evClear">Clear</button></div>
               <div class="nlist" id="nList"></div>
@@ -738,6 +759,7 @@ const GL = {
   home: '<path d="M4 11l8-7 8 7v9h-5v-6h-6v6H4z"/>',
   image: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 16.5l5-5 4 4 2.5-2.5 5.5 5.5"/><circle cx="15.5" cy="9.5" r="1.6"/>',
   play: '<path d="M8 5.5v13l11-6.5z"/>',
+  pause: '<path d="M8.5 5.5v13M15.5 5.5v13"/>',
   prev: '<path d="M18 6v12L9 12zM6 6v12"/>',
   next: '<path d="M6 6v12l9-6zM18 6v12"/>'
 };
@@ -854,6 +876,8 @@ function normalizeFolders() {
 }
 
 const MIN = 60e3, HR = 3600e3;
+/* The seeded player's queue, which Previous and Next step through. */
+const TRACKS = [['Northern Lights', 'Aurora Quartet'], ['Glass Harbour', 'Aurora Quartet'], ['Slow Tide', 'Aurora Quartet']];
 const RT = {
   deviceDark: matchMedia('(prefers-color-scheme: dark)').matches,
   online: true, usage: {}, notifications: [], nid: 1, tpl: 0,
@@ -870,7 +894,7 @@ function seedRuntime() {
   add('mail', 'Billing', 'Invoice #2231 is ready to view', 25 * MIN);
   add('calendar', 'Team sync', 'Today at 10:00, room 4', 90 * MIN);
   add('phone', 'Missed call', 'Mom', 3 * HR);
-  add('music', 'Now playing', 'Northern Lights, Aurora Quartet', 10 * MIN, { ongoing: true, autoCancel: false });
+  add('music', TRACKS[0][0], TRACKS[0][1], 10 * MIN, { ongoing: true, autoCancel: false, media: { playing: true, prev: true, next: true } });
 }
 const NOTIF_TPL = [
   ['messages', 'Ben', 'Running 5 minutes late, sorry!'],
@@ -1721,6 +1745,40 @@ const EventsView = {
   scroller: null, groupEls: new Map(), expanded: new Set(),
   init() { this.scroller = new Scroller($('#evVp'), $('#evContent')); },
   notifs() { return RT.notifications.filter(n => !n.ongoing && S.installed.includes(n.app)); },
+  npShown: false, npAnim: null,
+  player() {
+    if (!S.notifAccess) return null;
+    const ps = RT.notifications.filter(n => n.media && S.installed.includes(n.app));
+    ps.sort((a, b) => (b.media.playing - a.media.playing) || (b.time - a.time) || (a.id - b.id));
+    return ps[0] || null;
+  },
+  fillPlayer(p) {
+    const a = APPS.get(p.app), card = $('#npCard'), state = p.media.playing ? 'Playing' : 'Paused';
+    card.setAttribute('style', `${iconVars(a)};--acc-d:${a.accD};--acc-l:${a.accL}`);
+    $('#npTrack').textContent = p.title;
+    $('#npArtist').textContent = p.text;
+    $('#npOpen').setAttribute('aria-label', `Now playing in ${a.name}: ${p.title}, ${p.text}, ${state}`);
+    $('#npPrev').hidden = !p.media.prev;
+    $('#npNext').hidden = !p.media.next;
+    const t = $('#npToggle');
+    t.innerHTML = svg(p.media.playing ? 'pause' : 'play');
+    t.setAttribute('aria-label', p.media.playing ? 'Pause' : 'Play');
+  },
+  /* The card slides in and collapses over the list's 200 ms (ANIM-20); a new track moves nothing. */
+  nowPlaying(anim) {
+    const wrap = $('#evNowPlay'), p = this.player(), was = this.npShown, shown = !!p;
+    this.npShown = shown;
+    if (p) this.fillPlayer(p);
+    if (was === shown) return;
+    const h0 = this.npAnim ? wrap.getBoundingClientRect().height : was ? wrap.offsetHeight : 0;
+    if (this.npAnim) { this.npAnim.cancel(); this.npAnim = null; }
+    wrap.hidden = false;
+    if (!anim) { wrap.hidden = !shown; return; }
+    const h1 = shown ? wrap.offsetHeight : 0;
+    const a = wrap.animate([{ height: h0 + 'px', opacity: was ? 1 : 0 }, { height: h1 + 'px', opacity: shown ? 1 : 0 }], { duration: Motion.ms(200), easing: 'cubic-bezier(.25,.9,.3,1)', fill: 'forwards' });
+    this.npAnim = a;
+    a.onfinish = () => { this.npAnim = null; wrap.hidden = !this.npShown; a.cancel(); this.scroller.refresh(); };
+  },
   groups() {
     const map = new Map();
     for (const n of this.notifs().sort((a, b) => b.time - a.time)) { if (!map.has(n.app)) map.set(n.app, []); map.get(n.app).push(n); }
@@ -1763,6 +1821,7 @@ const EventsView = {
     const before = new Map();
     let imgTop = 0;
     if (anim) { for (const [k, e] of this.groupEls) before.set(k, e.getBoundingClientRect().top); imgTop = imgWrap.getBoundingClientRect().top; }
+    this.nowPlaying(anim);
     const keep = new Set(groups.map(g => g.app));
     let n = 0;
     for (const [k, e] of [...this.groupEls]) {
@@ -1826,6 +1885,24 @@ function openNotification(id, src) {
     RT.notifications = RT.notifications.filter(x => x.id !== id);
     setTimeout(() => EventsView.render(), Motion.ms(340) + 40);
   }
+}
+/* The player changes, then the card and the music window follow it, as a session's callback does. */
+function controlPlayer(act) {
+  const p = EventsView.player();
+  if (!p) return;
+  if (act === 'np-toggle') p.media.playing = !p.media.playing;
+  else {
+    const i = TRACKS.findIndex(t => t[0] === p.title), step = act === 'np-next' ? 1 : TRACKS.length - 1;
+    [p.title, p.text] = TRACKS[(Math.max(i, 0) + step) % TRACKS.length];
+  }
+  EventsView.render();
+  const w = AppWin.cur && AppWin.cur.id === p.app && AppWin.cur.win.querySelector('.music');
+  if (w) w.outerHTML = musicHtml();
+}
+function musicHtml() {
+  const p = RT.notifications.find(n => n.media && n.app === 'music');
+  const [title, artist] = p ? [p.title, p.text] : TRACKS[0];
+  return `<div class="music"><div class="art"></div><div class="trk">${esc(title)}</div><div class="art2">${esc(artist)}</div><div class="prog"><i></i></div><div class="mctl">${svg('prev')}${svg(p && p.media.playing ? 'pause' : 'play')}${svg('next')}</div></div>`;
 }
 function dismissGroup(app, id) {
   RT.notifications = RT.notifications.filter(n => n.ongoing || (id ? n.id !== id : n.app !== app));
@@ -1996,7 +2073,7 @@ function appBodyHtml(a, extra) {
     case 'camera': return '<div class="vf"><div class="vf-grid"></div><div class="shutter"></div></div>';
     case 'clock': return `<div class="bigtime" data-live-clock>${clockHtml(new Date())}</div>` + L([['07:00', 'Weekdays', 'On'], ['08:30', 'Weekends', 'Off'], ['Timer', '25 minutes', '']], false);
     case 'calculator': return `<div class="calc"><div class="disp">1,284</div><div class="keys">${['C', '±', '%', '÷', '7', '8', '9', '×', '4', '5', '6', '−', '1', '2', '3', '+', '0', '.', '='].map(k => `<span${k === '0' ? ' class="w2"' : ''}>${k}</span>`).join('')}</div></div>`;
-    case 'music': return `<div class="music"><div class="art"></div><div class="trk">Northern Lights</div><div class="art2">Aurora Quartet</div><div class="prog"><i></i></div><div class="mctl">${svg('prev')}${svg('play')}${svg('next')}</div></div>`;
+    case 'music': return musicHtml();
     case 'calendar': return calendarHtml() + L([['Team sync', 'Today, 10:00 to 10:30', ''], ['Dentist', 'Tomorrow, 09:30', '']], false);
     case 'weather': return '<div class="wx"><div class="wt">14°</div><div class="wd">Partly cloudy · high 16° low 9°</div></div>' + L([['Tomorrow', 'Showers', '12°'], ['Tuesday', 'Sunny', '15°'], ['Wednesday', 'Cloudy', '13°']], false);
     case 'photos': return `<div class="pgrid">${Array.from({ length: 27 }, (_, i) => `<i style="--h:${(i * 47) % 360}"></i>`).join('')}</div>`;
@@ -2908,6 +2985,8 @@ function runAct(act, node) {
     case 'clear-notifs': clearNotifications(); break;
     case 'alarm': AppWin.open('clock', node, { src: { type: 'notif' } }); break;
     case 'img-details': Sheets.open('details'); break;
+    case 'np-open': { const p = EventsView.player(); if (p) AppWin.open(p.app, node.querySelector('.np-art'), { src: { type: 'notif' } }); break; }
+    case 'np-toggle': case 'np-prev': case 'np-next': controlPlayer(act); break;
     case 'grant-notif': grantAccess('notif'); break;
     case 'grant-usage': grantAccess('usage'); break;
     case 'rec-remove': { const c = node.closest('.rcell'); if (c) RecentView.remove(c.dataset.key); break; }

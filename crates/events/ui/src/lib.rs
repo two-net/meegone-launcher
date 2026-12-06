@@ -7,7 +7,8 @@
 //! shows below the header the same way: the explainer card, "No new events" or the rows, from
 //! [`EventsView::show_list`] and [`EventsView::rows`] (ADR 0020). It names a tapped or
 //! long-pressed row by that revision and its place, so a row that changed meanwhile does
-//! nothing (ADR 0021).
+//! nothing (ADR 0021). The Now playing card between the header and the list comes the same way,
+//! from [`EventsView::show_now_playing`] and [`EventsView::now_playing`] (EVT-15, ADR 0051).
 
 use std::cell::RefCell;
 use std::fmt;
@@ -18,10 +19,10 @@ use meegone_core_ui::tokens::ink_on;
 use meegone_core_ui::{Dispatch, Rgb, Slot, Tokens, View};
 pub use meegone_events_state::EventsHeader;
 use meegone_events_state::{
-    Access, EventsIntent, EventsState, GroupId, ListRow, NotificationGroup, ProfileId, RowKey,
-    rows_kept,
+    Access, EventsIntent, EventsState, GroupId, ListRow, NotificationGroup, NowPlaying, ProfileId,
+    RowKey, rows_kept,
 };
-pub use meegone_events_state::{NotificationMenuItem, Rect, RowTarget};
+pub use meegone_events_state::{MediaControl, NotificationMenuItem, Rect, RowTarget};
 
 /// What shows below the Events header (EVT-03, EVT-04, EVT-11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -103,6 +104,67 @@ impl fmt::Debug for EventsRow {
     }
 }
 
+/// The Now playing card as the host draws it, between the header and the notifications (EVT-15,
+/// ADR 0051). Its `Debug` output leaves out the track (EVT-13).
+#[derive(Clone, PartialEq, Eq)]
+pub struct NowPlayingCard {
+    /// The player's notification, by which the host finds the track's art.
+    pub key: String,
+    pub profile: ProfileId,
+    pub package: String,
+    /// The app's launcher activity, for its icon in the grid, which shows when the track has no
+    /// art; `None` for an app with no icon there, which shows the system's icon for it.
+    pub activity: Option<String>,
+    /// The app's name, which screen readers say.
+    pub label: String,
+    /// In a work profile, so screen readers say so (APPS-20, A11Y-01).
+    pub work: bool,
+    /// The marker's colour, as a group row's (EVT-09, THEME-07).
+    pub accent: Rgb,
+    /// The track, and its artist, each on one line. The artist may be empty.
+    pub title: String,
+    pub artist: String,
+    /// It shows Pause while the player plays, and Play otherwise.
+    pub playing: bool,
+    /// It shows Previous, and Next, only when the player offers them.
+    pub previous: bool,
+    pub next: bool,
+}
+
+impl fmt::Debug for NowPlayingCard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NowPlayingCard")
+            .field("key", &self.key)
+            .field("profile", &self.profile)
+            .field("package", &self.package)
+            .field("activity", &self.activity)
+            .field("label", &self.label)
+            .field("work", &self.work)
+            .field("accent", &self.accent)
+            .field("title", &"<redacted>")
+            .field("artist", &"<redacted>")
+            .field("playing", &self.playing)
+            .field("previous", &self.previous)
+            .field("next", &self.next)
+            .finish()
+    }
+}
+
+/// What the host was last told about the Now playing card, and what it was made from.
+#[derive(Default)]
+struct ToldPlayer {
+    /// The player and theme the card was made from, so it is made again only when one of them
+    /// changes.
+    player: Option<Arc<NowPlaying>>,
+    tokens: Option<Tokens>,
+    card: Option<NowPlayingCard>,
+    revision: u32,
+    /// The revision its player first showed at. The card at any revision since then is for the
+    /// same player, so a quick second tap on Next still counts after the first changed the
+    /// track.
+    since: u32,
+}
+
 /// A notification's or a group's long-press menu as the host draws it (EVT-08).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EventsMenuFrame {
@@ -144,6 +206,7 @@ pub struct EventsView {
     header: EventsHeader,
     header_revision: u32,
     told: Told,
+    player: ToldPlayer,
 }
 
 impl EventsView {
@@ -167,6 +230,7 @@ impl EventsView {
                 read: RefCell::new(Vec::new()),
                 revision: 0,
             },
+            player: ToldPlayer::default(),
         }
     }
 
@@ -226,6 +290,79 @@ impl EventsView {
         told.targets = list.iter().map(ListRow::target).collect();
         told.clearable = mode == EventsListMode::List && state.clearable();
         told.revision
+    }
+
+    /// Takes on `state`'s player in the theme of `tokens`, and returns the Now playing card's
+    /// revision, which changes only when the card does, or `None` while no card shows (EVT-15).
+    /// Called for every frame, like [`EventsView::show_list`]; the card is made again only when
+    /// the player or the theme change.
+    pub fn show_now_playing(&mut self, state: &EventsState, tokens: &Tokens) -> Option<u32> {
+        let told = &mut self.player;
+        let same = match (&told.player, &state.now_playing) {
+            (Some(before), Some(now)) => Arc::ptr_eq(before, now),
+            (before, now) => before.is_none() && now.is_none(),
+        };
+        if !same || told.tokens.as_ref() != Some(tokens) {
+            told.player = state.now_playing.clone();
+            told.tokens = Some(*tokens);
+            let card = state
+                .now_playing
+                .as_deref()
+                .map(|player| now_playing_card(player, tokens));
+            if card != told.card {
+                told.revision = told.revision.wrapping_add(1);
+                let key = |card: &Option<NowPlayingCard>| card.as_ref().map(|c| c.key.clone());
+                if key(&card) != key(&told.card) {
+                    told.since = told.revision;
+                }
+                told.card = card;
+            }
+        }
+        told.card.as_ref().map(|_| told.revision)
+    }
+
+    /// The Now playing card, as of the last [`EventsView::show_now_playing`], or `None` while
+    /// none shows.
+    pub fn now_playing(&self) -> Option<&NowPlayingCard> {
+        self.player.card.as_ref()
+    }
+
+    /// The card, if the one at `revision` was for the player it still shows.
+    fn player_at(&self, revision: u32) -> Option<&NowPlayingCard> {
+        let told = &self.player;
+        let card = told.card.as_ref()?;
+        let shown_for = told.revision.wrapping_sub(told.since);
+        (told.revision.wrapping_sub(revision) <= shown_for).then_some(card)
+    }
+
+    /// The Now playing card at `revision` was tapped, and is at `from` on the screen: its player
+    /// opens (EVT-15, ANIM-08). Returns whether it does anything: not when the card has gone,
+    /// or shows another player since.
+    pub fn now_playing_tapped(&self, revision: u32, from: Rect) -> bool {
+        if self.player_at(revision).is_none() {
+            return false;
+        }
+        let from = (!from.is_empty()).then_some(from);
+        self.dispatch.send(EventsIntent::OpenPlayer { from });
+        true
+    }
+
+    /// The Now playing card's button for `control` at `revision` was tapped (EVT-15). Returns
+    /// whether it does anything: not when the card has gone or shows another player since, nor
+    /// for Previous or Next the player doesn't offer.
+    pub fn media_tapped(&self, revision: u32, control: MediaControl) -> bool {
+        let Some(card) = self.player_at(revision) else {
+            return false;
+        };
+        let offered = match control {
+            MediaControl::Play | MediaControl::Pause => true,
+            MediaControl::Previous => card.previous,
+            MediaControl::Next => card.next,
+        };
+        if offered {
+            self.dispatch.send(EventsIntent::ControlMedia(control));
+        }
+        offered
     }
 
     /// What shows below the header as of the last [`EventsView::show_list`].
@@ -373,6 +510,29 @@ fn row(from: Option<usize>, list_row: &ListRow<'_>, tokens: &Tokens, now_ms: u64
             now_ms,
         ),
         actions: acting_on.map(|n| n.actions.clone()).unwrap_or_default(),
+    }
+}
+
+/// `player`'s card: its app as a group's row shows it, and its track (EVT-15).
+fn now_playing_card(player: &NowPlaying, tokens: &Tokens) -> NowPlayingCard {
+    let media = player.media();
+    let notification = &player.notification;
+    NowPlayingCard {
+        key: notification.key.clone(),
+        profile: notification.profile,
+        package: notification.package.clone(),
+        activity: player.app.as_ref().map(|app| app.id.activity.clone()),
+        label: player.label.clone(),
+        work: player.work,
+        accent: player
+            .app
+            .as_ref()
+            .map_or(tokens.text_secondary, |app| tokens.app_marker(app.accent)),
+        title: notification.title.clone(),
+        artist: notification.text.clone(),
+        playing: media.playing,
+        previous: media.can_previous,
+        next: media.can_next,
     }
 }
 

@@ -23,10 +23,10 @@ pub use meegone_shell_ui::{
     BADGE_ROWS, Bounds, CardContent, Cell, CellKey, CheckStatus, CloseFrame, DailyImage,
     DetailsContent, EditFrame, EventsListFrame, EventsListMode, EventsMenuFrame, EventsRow,
     Failures, Feature, FolderFrame, FolderId, GridChangeFrame, GridLayout, HomeFrame, HoverFrame,
-    LiftFrame, MenuFrame, MergeFrame, NotificationMenuItem, Palette, PastAction, PastContent,
-    PastImageContent, PresenceFrame, Preview, RECENT_ROWS, RecentFrame, RecentMode, RecentWindow,
-    RenameFrame, RowTarget, SearchFrame, SetupFrame, SetupImageContent, SetupStep, ShownCard,
-    StoppedCards, Surface, SurfaceCellsFrame, TodayEntry, UpdateStatus,
+    LiftFrame, MediaControl, MenuFrame, MergeFrame, NotificationMenuItem, NowPlayingCard, Palette,
+    PastAction, PastContent, PastImageContent, PresenceFrame, Preview, RECENT_ROWS, RecentFrame,
+    RecentMode, RecentWindow, RenameFrame, RowTarget, SearchFrame, SetupFrame, SetupImageContent,
+    SetupStep, ShownCard, StoppedCards, Surface, SurfaceCellsFrame, TodayEntry, UpdateStatus,
 };
 
 pub struct Launcher {

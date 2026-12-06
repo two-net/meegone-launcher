@@ -43,10 +43,10 @@ use meegone_core_data::{
 use crate::{
     AccessItem, Age, AppMenuItem, AppsNotice, BADGE_ROWS, Bounds, Cell, CellKey, CheckStatus,
     DailyImage, Direction, EventsListMode, EventsRow, FOLDER_COLUMNS, Feature, FolderId,
-    GridLayout, HomeFrame, HomeView, Launcher, Layout, MenuItem, NotificationMenuItem,
-    PREVIEW_APPS, PastAction, PinchEvent, PinchKind, PointerEvent, PointerKind, RECENT_ROWS,
-    RecentMode, RowTarget, SavedHome, SettingsGroup, SetupStep, Shared, ShellIntent, ShownCard,
-    Surface, TOAST_HOLD, UNDO_HOLD,
+    GridLayout, HomeFrame, HomeView, Launcher, Layout, MediaControl, MenuItem,
+    NotificationMenuItem, NowPlayingCard, PREVIEW_APPS, PastAction, PinchEvent, PinchKind,
+    PointerEvent, PointerKind, RECENT_ROWS, RecentMode, RowTarget, SavedHome, SettingsGroup,
+    SetupStep, Shared, ShellIntent, ShownCard, Surface, TOAST_HOLD, UNDO_HOLD,
 };
 
 /// JNI's `jboolean`.
@@ -2164,6 +2164,137 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeImag
     fields
 }
 
+/// `String[] nativeNowPlaying()`: the Now playing card as of the last frame (EVT-15, ADR 0051),
+/// in the fields of [`now_playing_fields`]. Empty unless the frame's slot 193 says the card
+/// shows. The fields hold the track and its artist, so they stay in memory, and no error message
+/// carries them (EVT-13).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeNowPlaying(
+    env: RawEnv,
+    _views: JObject,
+) -> JObject {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    let mut fields = std::ptr::null_mut();
+    guarded(env, || {
+        LAUNCHER.with_borrow(|launcher| {
+            let launcher = launcher.as_ref().ok_or("MeeGone hasn't started")?;
+            let texts: Vec<String> = contained(launcher, Feature::Events, || {
+                let view = launcher.view();
+                let card = view.events().now_playing();
+                card.map(|card| now_playing_fields(card).to_vec())
+                    .unwrap_or_default()
+            });
+            let array = env
+                .new_string_array(texts.iter().map(String::as_str))
+                .map_err(|error| format!("Couldn't pass the Now playing card: {error}"))?;
+            fields = array.into_raw();
+            Ok(())
+        })
+    });
+    fields
+}
+
+/// The fields of `nativeNowPlaying`, mirrored in `NowPlayingCard.java`:
+/// 1. the player's notification key, by which the bridge finds the track's art;
+/// 2. the app's name;
+/// 3. its flags: 1 in a work profile (APPS-20); 2 playing, so the card offers Pause rather than
+///    Play; 4 it offers Previous; 8 it offers Next;
+/// 4. to 6. its package, launcher activity and profile serial number, which its icon is loaded
+///    by when the track has no art; the activity is empty for an app with no icon in the grid;
+/// 7. the marker's colour, as opaque ARGB in decimal (EVT-09);
+/// 8. and 9. the track and its artist, which may be empty.
+fn now_playing_fields(card: &NowPlayingCard) -> [String; 9] {
+    let flags = u8::from(card.work)
+        | u8::from(card.playing) << 1
+        | u8::from(card.previous) << 2
+        | u8::from(card.next) << 3;
+    [
+        card.key.clone(),
+        card.label.clone(),
+        flags.to_string(),
+        card.package.clone(),
+        card.activity.clone().unwrap_or_default(),
+        card.profile.0.to_string(),
+        argb(card.accent).to_string(),
+        card.title.clone(),
+        card.artist.clone(),
+    ]
+}
+
+/// `String nativeNowPlayingTapped(int revision, int left, int top, int right, int bottom)`: the
+/// Now playing card at `revision` was tapped, and is at that rect on the screen (EVT-15). Its
+/// player opens, growing from the card (ANIM-08). Returns `null`, or a short message to show
+/// when nothing could open. A card that shows another player since does nothing.
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)] // The JNI calling convention.
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeNowPlayingTapped(
+    env: RawEnv,
+    _views: JObject,
+    revision: i32,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+) -> JObject {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    let from = Rect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    with_events_message(env, |launcher| {
+        // The revision travels as Java's `int`.
+        launcher
+            .view()
+            .events()
+            .now_playing_tapped(revision as u32, from)
+    })
+}
+
+/// `String nativeMediaTapped(int revision, int control)`: the Now playing card's button for
+/// `control` at `revision` was tapped (EVT-15): 0 Play, 1 Pause, 2 Previous, 3 Next, as
+/// `NowPlayingCard.java` says. The player's session takes it. Returns `null`, or a short message
+/// to show when it couldn't. A card that shows another player since does nothing.
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeMediaTapped(
+    env: RawEnv,
+    _views: JObject,
+    revision: i32,
+    control: i32,
+) -> JObject {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    let control = match control {
+        0 => MediaControl::Play,
+        1 => MediaControl::Pause,
+        2 => MediaControl::Previous,
+        3 => MediaControl::Next,
+        _ => return std::ptr::null_mut(),
+    };
+    with_events_message(env, |launcher| {
+        // The revision travels as Java's `int`.
+        launcher
+            .view()
+            .events()
+            .media_tapped(revision as u32, control)
+    })
+}
+
 /// `String nativeImageCardTapped(int revision)`: the image-of-the-day card at `revision` was
 /// tapped, so the image details screen opens (EVT-12, WALL-15). Returns `null`, or a short
 /// message to show. A card that changed since the host drew it does nothing, as does a
@@ -4015,7 +4146,7 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRead
 }
 
 /// How many slots the frame has.
-const FRAME_SLOTS: usize = 193;
+const FRAME_SLOTS: usize = 195;
 /// The first of the slots ADR 0045 adds: its colours, the indicator's bars and what comes and
 /// goes over the home views.
 const PALETTE_SLOTS: usize = 157;
@@ -4165,6 +4296,8 @@ const CLOSE_SLOTS: usize = 104;
 /// | 188 | Setup's scale while it leaves, in thousandths (ANIM-32) |
 /// | 189 | How many times setup has finished since MeeGone started: when it changes, the host says where the other views are (ONB-01) |
 /// | 190–192 | The stops of the wordmark's gradient on Welcome, as ARGB (ADR 0045) |
+/// | 193 | 1 while the Now playing card shows between the Events header and the list (EVT-15, ADR 0051) |
+/// | 194 | The card's revision: when it changes, the card is read again with `nativeNowPlaying` |
 fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
     let [events, applications, recent] = frame.pages;
     let menu_items = frame.menu.map_or(0, |menu| {
@@ -4455,6 +4588,8 @@ fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
         argb(palette.wordmark[0]),
         argb(palette.wordmark[1]),
         argb(palette.wordmark[2]),
+        i32::from(frame.now_playing.is_some()),
+        frame.now_playing.map_or(0, |revision| revision as i32),
     ];
     slots[PALETTE_SLOTS..PALETTE_SLOTS + added.len()].copy_from_slice(&added);
     slots

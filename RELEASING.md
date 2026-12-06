@@ -147,7 +147,7 @@ Before each release, MeeGone runs on the devices and in the modes it claims (COM
   - **In Events:**
     - the alarm row opens the clock app;
     - changing the time zone, and midnight passing, update the header;
-    - a playing media notification shows;
+    - with music playing, the Now playing card under the header shows the track, its art and its artist; Pause, Next and Previous work; a tap opens the player; and the card goes when the player's notification does (EVT-15);
     - turning notification access on with the system's own switch fills Events;
     - tapping a notification opens its app, and it is cleared if it auto-cancels.
   - **On a test device, as they change the owner's data:** Clear in Events, and a confirmed reset in Settings.
