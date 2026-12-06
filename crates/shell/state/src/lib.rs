@@ -328,6 +328,12 @@ pub enum ShellIntent {
     /// Events and Applications it opens the home menu, and in Recent it enters close mode
     /// (REC-07).
     LongPress,
+    /// Two taps on empty space of the current view, the second within the platform's
+    /// double-tap time and distance of the first (HOME-15). The host sends it only where
+    /// nothing under either tap takes taps, as for `LongPress`. The shell takes it only while
+    /// nothing covers the views or is open over them, and Double-tap to lock is on: the screen
+    /// locks, as the power button does (ADR 0052).
+    DoubleTap,
     /// The finger that is down has stayed on an app's or a folder's icon in Applications, or on
     /// an app's in the open folder, for the platform's long-press time (APPS-11, ADR 0015). The
     /// shell takes it only if the finger hasn't moved past the touch slop and nothing covers
@@ -388,6 +394,9 @@ pub enum ShellIntent {
     NotificationsChanged,
     /// Usage access was granted or revoked, even while Recent shows (REC-02, ADR 0023).
     UsageAccessChanged,
+    /// MeeGone's accessibility service was turned on or off, as Double-tap to lock is in the
+    /// system's settings, even while Settings shows (HOME-15, ADR 0052).
+    LockAccessChanged,
     /// The date, the time, the time zone, the 12- or 24-hour setting or the next alarm changed
     /// (EVT-01, EVT-02, L10N-03, ADR 0019).
     ClockChanged,
@@ -915,6 +924,7 @@ impl HomeShell {
             ShellIntent::Home => self.home(),
             ShellIntent::Back => self.back(),
             ShellIntent::LongPress => self.long_press(),
+            ShellIntent::DoubleTap => self.double_tap(),
             ShellIntent::LongPressCell { surface, key } => self.long_press_cell(surface, key),
             ShellIntent::OpenMenu => self.open_menu(None),
             ShellIntent::OpenCellMenu(key) => self.open_cell_menu(key),
@@ -957,6 +967,7 @@ impl HomeShell {
                 self.events.dispatch(EventsIntent::RefreshNotifications);
             }
             ShellIntent::UsageAccessChanged => self.recent.dispatch(RecentIntent::Refresh),
+            ShellIntent::LockAccessChanged => self.settings.dispatch(SettingsIntent::Refresh),
             ShellIntent::ClockChanged => {
                 self.events.dispatch(EventsIntent::RefreshHeader);
                 // The image's date and when it last updated are written in the time zone and
@@ -1887,6 +1898,28 @@ impl HomeShell {
             HomeView::Events | HomeView::Applications => self.open_menu(Some(at)),
         }
         self.system.haptic_tick();
+    }
+
+    /// HOME-15: a double-tap on empty space locks the screen, as the power button does, while
+    /// Double-tap to lock is on, which is while MeeGone's accessibility service is (ADR 0052).
+    /// It counts only on a home view at rest, with nothing covering it or open over it, so a
+    /// double-tap where a folder, search, edit mode or close mode takes taps does nothing. The
+    /// system is asked whether the service is on, not Settings, so the lock works even while
+    /// Settings doesn't (ARCH-09). A lock the system refuses leaves the home as it is.
+    fn double_tap(&mut self) {
+        if self.covered()
+            || self.folder_shown()
+            || self.search_shown()
+            || self.editing_shown()
+            || self.close_shown()
+            || self.lift.is_lifted()
+            || self.carousel.state().dragging
+        {
+            return;
+        }
+        if self.system.lock_access() == Access::Granted {
+            let _refused = self.system.lock_now();
+        }
     }
 
     /// APPS-11: a long-press on an app's or a folder's icon opens its menu and ticks (ANIM-24).
@@ -4277,6 +4310,140 @@ mod tests {
         assert_eq!(shell.state().menu, None);
         assert!(shell.recent().state().close_mode);
         assert_eq!(ticks(&fakes), 1);
+    }
+
+    fn locks(fakes: &Fakes) -> u32 {
+        *fakes.system.locks.lock().unwrap()
+    }
+
+    /// Fakes after setup, with MeeGone's accessibility service on: Double-tap to lock is on
+    /// (HOME-15, ADR 0052).
+    fn with_double_tap_to_lock() -> Fakes {
+        let fakes = Fakes::after_setup();
+        *fakes.system.lock_access.lock().unwrap() = Access::Granted;
+        fakes
+    }
+
+    #[test]
+    fn a_double_tap_on_empty_space_locks_the_screen_in_every_view() {
+        // HOME-15
+        let fakes = with_double_tap_to_lock();
+        maps_and_mail_used(&fakes);
+        let mut shell = laid_out(&fakes);
+
+        shell.dispatch(ShellIntent::DoubleTap);
+        assert_eq!(locks(&fakes), 1);
+        go(&mut shell, Direction::Previous);
+        shell.dispatch(ShellIntent::DoubleTap);
+        assert_eq!(locks(&fakes), 2);
+        go(&mut shell, Direction::Previous);
+        assert_eq!(shell.state().current, HomeView::Recent);
+        shell.dispatch(ShellIntent::DoubleTap);
+        assert_eq!(locks(&fakes), 3);
+
+        // Nothing else happens: no menu, no tick, and the view stays.
+        assert_eq!(shell.state().menu, None);
+        assert!(!shell.recent().state().close_mode);
+        assert_eq!(ticks(&fakes), 0);
+        assert_eq!(shell.state().current, HomeView::Recent);
+    }
+
+    #[test]
+    fn with_double_tap_to_lock_off_a_double_tap_does_nothing() {
+        // HOME-15: off until the user turns its service on.
+        let fakes = Fakes::after_setup();
+        let mut shell = laid_out(&fakes);
+
+        shell.dispatch(ShellIntent::DoubleTap);
+
+        assert_eq!(locks(&fakes), 0);
+        assert_eq!(shell.state().menu, None);
+        assert_eq!(shell.state().current, HomeView::Applications);
+    }
+
+    #[test]
+    fn a_double_tap_never_locks_while_something_is_open_over_the_views() {
+        // HOME-15: there the taps are the open thing's, which a first tap may already close.
+        /// What the test opens, and how.
+        type Opens = (&'static str, fn(&mut HomeShell));
+        let opened: [Opens; 4] = [
+            ("the home menu", |shell| {
+                shell.dispatch(ShellIntent::OpenMenu)
+            }),
+            ("Settings", |shell| {
+                shell.dispatch(ShellIntent::OpenSettings)
+            }),
+            ("edit mode", |shell| {
+                shell.dispatch(ShellIntent::Apps(AppsIntent::EnterEditMode));
+            }),
+            ("search", |shell| {
+                shell.dispatch(ShellIntent::Apps(AppsIntent::OpenSearch));
+            }),
+        ];
+        for (what, open) in opened {
+            let fakes = with_double_tap_to_lock();
+            let mut shell = laid_out(&fakes);
+            open(&mut shell);
+
+            shell.dispatch(ShellIntent::DoubleTap);
+
+            assert_eq!(locks(&fakes), 0, "{what}");
+        }
+
+        let (fakes, mut shell) = with_a_folder();
+        *fakes.system.lock_access.lock().unwrap() = Access::Granted;
+        shell.dispatch(ShellIntent::Apps(AppsIntent::OpenFolder(FolderId(1))));
+        shell.dispatch(ShellIntent::DoubleTap);
+        assert_eq!(locks(&fakes), 0, "a folder");
+
+        let fakes = with_double_tap_to_lock();
+        maps_and_mail_used(&fakes);
+        let mut shell = on_recent(&fakes);
+        shell.dispatch(ShellIntent::Recent(RecentIntent::EnterCloseMode));
+        shell.dispatch(ShellIntent::DoubleTap);
+        assert_eq!(locks(&fakes), 0, "close mode");
+    }
+
+    #[test]
+    fn settings_follows_the_lock_service_going_on_or_off_while_it_shows() {
+        // HOME-15, ADR 0052: as from the system's accessibility shortcut.
+        let fakes = Fakes::after_setup();
+        let mut shell = laid_out(&fakes);
+        shell.dispatch(ShellIntent::OpenSettings);
+
+        *fakes.system.lock_access.lock().unwrap() = Access::Granted;
+        shell.dispatch(ShellIntent::LockAccessChanged);
+        assert_eq!(shell.settings().state().lock_access, Access::Granted);
+
+        *fakes.system.lock_access.lock().unwrap() = Access::Missing;
+        shell.dispatch(ShellIntent::LockAccessChanged);
+        assert_eq!(shell.settings().state().lock_access, Access::Missing);
+    }
+
+    #[test]
+    fn a_double_tap_still_locks_while_settings_has_stopped() {
+        // HOME-15, ARCH-09: the system says whether the service is on, not Settings.
+        let fakes = with_double_tap_to_lock();
+        let mut shell = laid_out(&fakes);
+        shell.dispatch(ShellIntent::Failed(Feature::Settings));
+
+        shell.dispatch(ShellIntent::DoubleTap);
+
+        assert_eq!(locks(&fakes), 1);
+    }
+
+    #[test]
+    fn a_lock_the_system_refuses_leaves_the_home_as_it_is() {
+        // HOME-15
+        let fakes = with_double_tap_to_lock();
+        let mut shell = laid_out(&fakes);
+        *fakes.system.error.lock().unwrap() = Some(DataError::Failed(Problem::SystemFailed));
+
+        shell.dispatch(ShellIntent::DoubleTap);
+
+        assert_eq!(locks(&fakes), 0);
+        assert_eq!(shell.state().menu, None);
+        assert_eq!(shell.state().current, HomeView::Applications);
     }
 
     /// A finger held still at `(x, y)` from `at` ms until the long-press time has passed, then

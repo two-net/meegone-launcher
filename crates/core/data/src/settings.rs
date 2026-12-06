@@ -367,10 +367,14 @@ mod tests {
             // Which install finished setup, not an option (ADR 0036).
             setup_install_ms: _,
         } = Settings::default();
+        // Settings → Home → Double-tap to lock (HOME-15): whether MeeGone's accessibility
+        // service is on, which the system keeps, not this store (ADR 0052).
+        let double_tap_to_lock = ();
         let options: &[&dyn std::fmt::Debug] = &[
             &theme,
             &home_target,
             &wrap_around,
+            &double_tap_to_lock,
             &recent_density,
             &recent_window,
             &hidden_apps,

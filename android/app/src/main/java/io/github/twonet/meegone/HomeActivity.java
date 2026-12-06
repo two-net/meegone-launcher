@@ -91,6 +91,9 @@ public final class HomeActivity extends Activity {
         bridge.watchUsageAccess();
         // Every motion follows the system animation speed, even while the home shows (ADR 0034).
         bridge.watchAnimationScale();
+        // Double-tap to lock follows its accessibility service, even while Settings shows
+        // (ADR 0052).
+        bridge.watchLockAccess();
         // Saved state with a launcher this call started: the system had ended the process while
         // the user was elsewhere. A recreation after a configuration change finds it running.
         away = started && savedInstanceState != null;
@@ -376,6 +379,19 @@ public final class HomeActivity extends Activity {
     }
 
     /**
+     * MeeGone's accessibility service went on or off, as when the user turns Double-tap to lock
+     * on or off in the system's settings (HOME-15, ADR 0052). The shared launcher asks again
+     * whether it is on, and {@code resumed}, if it is a home, redraws. Called by {@link Bridge}
+     * on the main thread.
+     */
+    static void lockAccessChanged(Activity resumed) {
+        nativeLockAccessChanged();
+        if (resumed instanceof HomeActivity) {
+            ((HomeActivity) resumed).views.refresh();
+        }
+    }
+
+    /**
      * The system animation speed changed (ANIM-05, A11Y-07, ADR 0034). The shared launcher takes
      * it on, ending every motion at once if animations were removed, and {@code resumed}, if it
      * is a home, redraws. Called by {@link Bridge} on the main thread.
@@ -446,6 +462,9 @@ public final class HomeActivity extends Activity {
 
     /** Usage access was granted or revoked (ADR 0023). */
     private static native void nativeUsageAccessChanged();
+
+    /** MeeGone's accessibility service went on or off (ADR 0052); nothing before it starts. */
+    private static native void nativeLockAccessChanged();
 
     /** The daily image's check reached the feed (ADR 0029); nothing before MeeGone starts. */
     private static native void nativeImageChecked();

@@ -832,7 +832,7 @@ function defaultLayout() {
 }
 function defaults() {
   return {
-    v: VERSION, onboarded: false, theme: 'system', homeTarget: 'last', wrap: true, recentHours: 24, recentCols: 2,
+    v: VERSION, onboarded: false, theme: 'system', homeTarget: 'last', wrap: true, doubleTapLock: false, recentHours: 24, recentCols: 2,
     installed: BASE.slice(), newApps: [], layout: defaultLayout(),
     img: { enabled: true, region: 'auto', mobileData: false, showCard: true },
     lockWall: 'bing', isDefault: true, notifAccess: true, usageAccess: true, dismissed: {}, bannerDay: ''
@@ -2572,6 +2572,7 @@ const Sheets = {
       <div class="sec"><span>Home</span></div>
       <div class="srow col"><div class="t">Home button opens</div><div class="seg" data-seg="homeTarget"><button type="button" data-v="last">Last view</button><button type="button" data-v="apps">Applications</button></div></div>
       <div class="srow"><div><div class="t">Wrap-around</div><div class="s">Swipe past Recent to reach Events</div></div>${sw('wrap', 'Wrap-around')}</div>
+      <div class="srow"><div><div class="t">Double-tap to lock</div><div class="s">Double-tap empty space to lock the phone</div></div>${sw('doubleTapLock', 'Double-tap to lock')}</div>
       <div class="sec"><span>Recent</span></div>
       <div class="srow col"><div class="t">Time window</div><div class="seg" data-seg="recentHours"><button type="button" data-v="12">12 hours</button><button type="button" data-v="24">24 hours</button><button type="button" data-v="72">3 days</button></div></div>
       <div class="sec"><span>Lock-screen image</span></div>

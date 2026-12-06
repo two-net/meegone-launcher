@@ -445,6 +445,27 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeActivity_nativeU
     });
 }
 
+/// `static void nativeLockAccessChanged()`: MeeGone's accessibility service was turned on or
+/// off, as Double-tap to lock is in the system's settings, even while Settings shows (HOME-15,
+/// ADR 0052). `Bridge` coalesces a burst of them into one call, and makes none before the home
+/// has started.
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeActivity_nativeLockAccessChanged(
+    env: RawEnv,
+    _class: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.dispatch(ShellIntent::LockAccessChanged);
+        launcher.frame();
+    });
+}
+
 /// `static int nativeAccent(int[] argb)`: the accent colour of an app's icon, drawn in
 /// MeeGone's shape, from its pixels as `0xAARRGGBB`. Returns `0xRRGGBB` (APPS-17, ADR 0011).
 ///
@@ -614,6 +635,27 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeLong
         taken = launcher.shell().state().carousel.held;
     });
     JBoolean::from(taken)
+}
+
+/// `void nativeDoubleTap()`: two taps landed on empty space of the current view, the second
+/// within the platform's double-tap time and distance of the first (HOME-15). While Double-tap
+/// to lock is on and nothing is open over the views, the screen locks, as the power button does
+/// (ADR 0052).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeDoubleTap(
+    env: RawEnv,
+    _views: JObject,
+) {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_launcher(env, |launcher| {
+        launcher.dispatch(ShellIntent::DoubleTap);
+        launcher.frame();
+    });
 }
 
 /// `boolean nativeOpenMenu()`: opens the home menu without a gesture, for screen readers
@@ -1563,6 +1605,48 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeWrap
     })
 }
 
+/// `String nativeLockAccessSettings()`: Settings → Home → Double-tap to lock was switched on,
+/// and the user chose to go on after reading what its accessibility service does: the system's
+/// accessibility settings open, where only the user can turn it on (HOME-15, ONB-02). Where
+/// there are none, the switch shows written instructions below it, read with
+/// `nativeAccessInstructions` (SRS 8.1). Returns as `nativeDefaultHome` does.
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeLockAccessSettings(
+    env: RawEnv,
+    _views: JObject,
+) -> JObject {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_settings_message(env, |launcher| {
+        launcher.view().settings().lock_access_tapped();
+        true
+    })
+}
+
+/// `String nativeLockOff()`: Settings → Home → Double-tap to lock was switched off: its
+/// accessibility service turns itself off at once (HOME-15, SET-03). Returns `null`, or a short
+/// message to show when it couldn't. Does nothing while Settings isn't working (ARCH-09).
+///
+/// # Safety
+///
+/// Called only by the JVM, with the arguments of that native method.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeLockOff(
+    env: RawEnv,
+    _views: JObject,
+) -> JObject {
+    // SAFETY: the JVM passes this thread's environment.
+    let env = unsafe { Env::from_raw(env) };
+    with_settings_message(env, |launcher| {
+        launcher.view().settings().lock_turned_off();
+        true
+    })
+}
+
 /// `String nativeDefaultHome()`: Settings → Access → "Default home app" was tapped: the system
 /// dialog for choosing the default home app opens, or its home-app settings (HOME-01). Where
 /// neither exists, the item shows written instructions instead, read with
@@ -1626,12 +1710,14 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeUsag
 }
 
 /// The number the host knows each Access item by, in the frame's slot 147; `HomeViews.java`
-/// mirrors them.
+/// mirrors them. Double-tap to lock's service is shown in Settings → Home, not Access
+/// (ADR 0052).
 fn access_item_code(item: AccessItem) -> i32 {
     match item {
         AccessItem::DefaultHome => 0,
         AccessItem::Notifications => 1,
         AccessItem::Usage => 2,
+        AccessItem::Lock => 3,
     }
 }
 
@@ -1641,6 +1727,7 @@ fn access_item_of(code: i32) -> Option<AccessItem> {
         0 => Some(AccessItem::DefaultHome),
         1 => Some(AccessItem::Notifications),
         2 => Some(AccessItem::Usage),
+        3 => Some(AccessItem::Lock),
         _ => None,
     }
 }
@@ -4146,7 +4233,7 @@ pub unsafe extern "system" fn Java_io_github_twonet_meegone_HomeViews_nativeRead
 }
 
 /// How many slots the frame has.
-const FRAME_SLOTS: usize = 195;
+const FRAME_SLOTS: usize = 196;
 /// The first of the slots ADR 0045 adds: its colours, the indicator's bars and what comes and
 /// goes over the home views.
 const PALETTE_SLOTS: usize = 157;
@@ -4268,7 +4355,7 @@ const CLOSE_SLOTS: usize = 104;
 /// | 144 | Settings → Access → "Default home app": 1 MeeGone is, 0 it isn't, or -1 while Settings isn't working, so Access isn't offered (SET-02, HOME-01) |
 /// | 145 | Settings → Access → "Notification access": 1 granted, 0 not, or -1 while Settings isn't working (EVT-03) |
 /// | 146 | Settings → Access → "Usage access": 1 granted, 0 not, or -1 while Settings isn't working (REC-02) |
-/// | 147 | The Access item showing written instructions, read with `nativeAccessInstructions`: 0 default home app, 1 notification access, 2 usage access, as [`access_item_code`] says, or -1 for none (SRS 8.1) |
+/// | 147 | The Access item showing written instructions, read with `nativeAccessInstructions`: 0 default home app, 1 notification access, 2 usage access, 3 Settings → Home → Double-tap to lock, as [`access_item_code`] says, or -1 for none (SRS 8.1) |
 /// | 148 | Settings → Lock-screen image → Region: 0 Automatic, otherwise the region's place in `nativeRegions`, or -1 while the lock-screen image isn't working, so it isn't offered (WALL-05) |
 /// | 149 | 1 while Settings → About offers Reset launcher: every feature it resets works (SET-06, ARCH-09); otherwise 0 |
 /// | 150 | First-run setup's step while it covers the home views: 0 Welcome, 1 the default home app, 2 the lock-screen image, 3 access, as [`setup_step_code`] says, or -1 while setup doesn't show (ONB-01) |
@@ -4298,6 +4385,7 @@ const CLOSE_SLOTS: usize = 104;
 /// | 190–192 | The stops of the wordmark's gradient on Welcome, as ARGB (ADR 0045) |
 /// | 193 | 1 while the Now playing card shows between the Events header and the list (EVT-15, ADR 0051) |
 /// | 194 | The card's revision: when it changes, the card is read again with `nativeNowPlaying` |
+/// | 195 | Settings → Home → Double-tap to lock: 1 on, while MeeGone's accessibility service is, 0 off, or -1 while Settings isn't working, so it isn't offered (HOME-15, ADR 0052) |
 fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
     let [events, applications, recent] = frame.pages;
     let menu_items = frame.menu.map_or(0, |menu| {
@@ -4590,6 +4678,7 @@ fn frame_slots(frame: &HomeFrame) -> [i32; FRAME_SLOTS] {
         argb(palette.wordmark[2]),
         i32::from(frame.now_playing.is_some()),
         frame.now_playing.map_or(0, |revision| revision as i32),
+        frame.access.map_or(-1, |access| i32::from(access.lock)),
     ];
     slots[PALETTE_SLOTS..PALETTE_SLOTS + added.len()].copy_from_slice(&added);
     slots

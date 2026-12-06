@@ -387,6 +387,94 @@ fn home10_in_recent_a_long_press_enters_close_mode_instead() {
     assert_eq!(*fakes.system.haptic_ticks.lock().unwrap(), 1);
 }
 
+/// Two quick taps on empty space at `(x, y)`, as the host reports them: each finger lifted
+/// within the touch slop and the double-tap time, then the double-tap (HOME-15).
+fn double_tap(launcher: &mut Launcher, clock: &mut u64, x: f64, y: f64) {
+    for _ in 0..2 {
+        for kind in [PointerKind::Down, PointerKind::Up] {
+            launcher.dispatch(ShellIntent::Pointer(PointerEvent {
+                kind,
+                x,
+                y,
+                at: Duration::from_millis(*clock),
+            }));
+            launcher.frame();
+            *clock += 60;
+        }
+    }
+    launcher.dispatch(ShellIntent::DoubleTap);
+    launcher.frame();
+}
+
+#[test]
+fn ac23_with_double_tap_to_lock_on_a_double_tap_on_empty_space_locks_the_screen() {
+    // HOME-15, SET-02, ADR 0052
+    let fakes = Fakes::after_setup();
+    let (mut launcher, mut clock) = on_a_phone(&fakes);
+
+    // Given Double-tap to lock is off, a double-tap does nothing;
+    let frame = launcher.frame();
+    assert_eq!(frame.access.map(|access| access.lock), Some(false));
+    double_tap(&mut launcher, &mut clock, 540.0, 2000.0);
+    assert_eq!(*fakes.system.locks.lock().unwrap(), 0);
+
+    // switching it on in Settings → Home opens the system's accessibility settings, where the
+    // user turns MeeGone's service on,
+    launcher.dispatch(ShellIntent::OpenSettings);
+    launcher.view().settings().lock_access_tapped();
+    launcher.frame();
+    assert_eq!(*fakes.system.lock_settings_opened.lock().unwrap(), 1);
+    *fakes.system.lock_access.lock().unwrap() = Access::Granted;
+    launcher.dispatch(ShellIntent::Resumed);
+    assert_eq!(
+        launcher.frame().access.map(|access| access.lock),
+        Some(true)
+    );
+    launcher.dispatch(ShellIntent::Back);
+
+    // when the user double-taps empty space in Applications, then the screen locks,
+    double_tap(&mut launcher, &mut clock, 540.0, 2000.0);
+    assert_eq!(*fakes.system.locks.lock().unwrap(), 1);
+    assert_eq!(launcher.frame().menu, None);
+
+    // and in Events too, but not where something open over the views takes the taps.
+    swipe(&mut launcher, &mut clock, 200.0, 800.0, 400, 100);
+    assert_eq!(launcher.shell().state().current, HomeView::Events);
+    double_tap(&mut launcher, &mut clock, 540.0, 2000.0);
+    assert_eq!(*fakes.system.locks.lock().unwrap(), 2);
+    launcher.dispatch(ShellIntent::OpenMenu);
+    double_tap(&mut launcher, &mut clock, 540.0, 2000.0);
+    assert_eq!(*fakes.system.locks.lock().unwrap(), 2);
+
+    // Switching it off turns the service off at once, and a double-tap locks no more.
+    launcher.dispatch(ShellIntent::OpenSettings);
+    launcher.view().settings().lock_turned_off();
+    assert_eq!(
+        launcher.frame().access.map(|access| access.lock),
+        Some(false)
+    );
+    launcher.dispatch(ShellIntent::Back);
+    double_tap(&mut launcher, &mut clock, 540.0, 2000.0);
+    assert_eq!(*fakes.system.locks.lock().unwrap(), 2);
+}
+
+#[test]
+fn home15_double_tap_to_lock_without_accessibility_settings_shows_written_instructions() {
+    // HOME-15, SRS 8.1: below the switch, as an Access item's are.
+    let fakes = Fakes::after_setup();
+    let instructions = Problem::LockAccessInstructions;
+    *fakes.system.error.lock().unwrap() = Some(DataError::Unsupported(instructions));
+    let (mut launcher, _) = on_a_phone(&fakes);
+    launcher.dispatch(ShellIntent::OpenSettings);
+
+    launcher.view().settings().lock_access_tapped();
+
+    let access = launcher.frame().access.expect("Settings works");
+    assert_eq!(access.instructions, Some(AccessItem::Lock));
+    assert!(!access.lock);
+    assert_eq!(launcher.shell().settings().state().problem, None);
+}
+
 #[test]
 fn comp03_folding_or_unfolding_keeps_the_view_scroll_position_and_edit_mode() {
     // Issue #8. Folded, the cover screen is the phone; unfolded, the inner screen is wider, at
@@ -5733,6 +5821,7 @@ fn set02_settings_offers_every_group_with_the_status_of_each_access() {
             default_home: true,
             notifications: true,
             usage: false,
+            lock: false,
             instructions: None,
         })
     );

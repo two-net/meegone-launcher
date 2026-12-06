@@ -168,7 +168,7 @@ pub trait SchedulerAdapter: Send + Sync {
 }
 
 /// Device configuration, the clock, and device-wide services: the home-app role, the next
-/// alarm, haptics and the web browser (SRS 8.1).
+/// alarm, haptics, the web browser and locking the screen (SRS 8.1).
 pub trait SystemConfigAdapter: Send + Sync {
     /// The device's dark-theme setting (THEME-02).
     fn is_dark(&self) -> bool;
@@ -219,6 +219,18 @@ pub trait SystemConfigAdapter: Send + Sync {
     fn open_in_browser(&self, https_url: &str) -> Result<(), DataError>;
     /// Searches the web with the device's default search handler (SRCH-05).
     fn web_search(&self, query: &str) -> Result<(), DataError>;
+    /// Whether the user has turned on MeeGone's accessibility service, which Double-tap to lock
+    /// needs and which does nothing else (HOME-15, SEC-03, ADR 0052).
+    fn lock_access(&self) -> Access;
+    /// Opens the system's accessibility settings, where the user turns the service on (HOME-15).
+    fn open_lock_access_settings(&self) -> Result<(), DataError>;
+    /// Has the service turn itself off, as Double-tap to lock is switched off (HOME-15, SET-03).
+    /// Nothing happens, and it is no error, while it is off already.
+    fn turn_off_lock_access(&self) -> Result<(), DataError>;
+    /// Locks the screen now, as the power button does: the lock screen asks for what it always
+    /// asks, fingerprint and face included (HOME-15, SEC-05). [`DataError::AccessDenied`] while
+    /// the service is off.
+    fn lock_now(&self) -> Result<(), DataError>;
 }
 
 /// Every platform adapter, handed to the Home shell once at start.

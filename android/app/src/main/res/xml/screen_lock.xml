@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MeeGone's accessibility service, ScreenLock, for Double-tap to lock alone (HOME-15, SEC-03,
+     ADR 0052). Locking the screen, its one action, needs nothing from the system, so it asks for
+     nothing: accessibilityEventTypes is left out, so the system sends it no events, and it can't
+     read windows' content, filter keys, perform gestures, take screenshots or ask for touch
+     exploration. It isn't a tool for people with disabilities, and says so, as Google Play asks.
+     tools/arch-check holds it to exactly these attributes. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/screen_lock_description"
+    android:isAccessibilityTool="false" />

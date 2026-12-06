@@ -65,6 +65,8 @@ pub enum Problem {
     UsageAccessInstructions,
     /// How to change the wallpaper (WALL-12).
     WallpaperSettingsInstructions,
+    /// How to turn on MeeGone's accessibility service, for Double-tap to lock (HOME-15).
+    LockAccessInstructions,
 
     // The network (SEC-02).
     /// There is no network connection.
@@ -123,7 +125,7 @@ pub enum Problem {
 
 impl Problem {
     /// Every problem, in declaration order.
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 47] = [
         Self::AccessDenied,
         Self::SystemFailed,
         Self::AppListUnavailable,
@@ -146,6 +148,7 @@ impl Problem {
         Self::NotificationAccessInstructions,
         Self::UsageAccessInstructions,
         Self::WallpaperSettingsInstructions,
+        Self::LockAccessInstructions,
         Self::NoConnection,
         Self::TooManyRedirects,
         Self::ConnectionInsecure,
@@ -198,6 +201,7 @@ impl Problem {
             Self::NotificationAccessInstructions => "notification_access_instructions",
             Self::UsageAccessInstructions => "usage_access_instructions",
             Self::WallpaperSettingsInstructions => "wallpaper_settings_instructions",
+            Self::LockAccessInstructions => "lock_access_instructions",
             Self::NoConnection => "no_connection",
             Self::TooManyRedirects => "too_many_redirects",
             Self::ConnectionInsecure => "connection_insecure",

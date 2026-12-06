@@ -4,7 +4,8 @@
 //! browser is installed, opening links in it and web search (SRCH-05, WALL-15, ADR 0016,
 //! ADR 0031), the Events header's dates, times and next alarm (EVT-01, EVT-02, L10N-03,
 //! ADR 0019), the device's locale (WALL-05, ADR 0027), how much free storage there is (SRS 7.6,
-//! ADR 0028), and whether the device is saving battery (WALL-04, PWR-04, ADR 0029).
+//! ADR 0028), whether the device is saving battery (WALL-04, PWR-04, ADR 0029), and locking the
+//! screen through MeeGone's accessibility service (HOME-15, ADR 0052).
 //!
 //! Questions go to the Java `Bridge` object (`android/app/src/main/java/…/Bridge.java`), whose
 //! method names and signatures must stay in step with the ones looked up here.
@@ -13,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::jni::{Env, GlobalRef, JValue, LocalRef, MethodId, Vm};
 use crate::adapters::SystemConfigAdapter;
-use crate::model::{DataError, TimeStyle};
+use crate::model::{Access, DataError, TimeStyle};
 use crate::problem::Problem;
 
 pub struct AndroidSystem {
@@ -58,6 +59,16 @@ pub struct AndroidSystem {
     saves_battery: MethodId,
     /// `String openNextAlarm()`: `null`, or a short message when nothing could be opened.
     open_next_alarm: MethodId,
+    /// `boolean lockAccess()`: MeeGone's accessibility service is on and connected.
+    lock_access: MethodId,
+    /// `String openLockAccess()`: `null`, or written instructions when no system screen could
+    /// be opened.
+    open_lock_access: MethodId,
+    /// `boolean turnOffLockAccess()`: whether the service is off now.
+    turn_off_lock_access: MethodId,
+    /// `String lockNow()`: `null`, or the problem's code when the screen couldn't be locked:
+    /// `access_denied` while the service is off.
+    lock_now: MethodId,
 }
 
 impl AndroidSystem {
@@ -94,6 +105,10 @@ impl AndroidSystem {
             free_storage_bytes: env.method_id(bridge, c"freeStorageBytes", c"()J")?,
             saves_battery: env.method_id(bridge, c"savesBattery", c"()Z")?,
             open_next_alarm: env.method_id(bridge, c"openNextAlarm", c"()Ljava/lang/String;")?,
+            lock_access: env.method_id(bridge, c"lockAccess", c"()Z")?,
+            open_lock_access: env.method_id(bridge, c"openLockAccess", c"()Ljava/lang/String;")?,
+            turn_off_lock_access: env.method_id(bridge, c"turnOffLockAccess", c"()Z")?,
+            lock_now: env.method_id(bridge, c"lockNow", c"()Ljava/lang/String;")?,
             bridge: env.global_ref(bridge)?,
         })
     }
@@ -279,6 +294,51 @@ impl SystemConfigAdapter for AndroidSystem {
         match env.call_string(&self.bridge, self.web_search, &[JValue::object(&query)])? {
             None => Ok(()),
             Some(code) => Err(DataError::Unsupported(Problem::from_host(&code))),
+        }
+    }
+
+    /// Whether the system has MeeGone's accessibility service connected. Missing if the bridge
+    /// can't answer, so the switch shows off and a double-tap does nothing.
+    fn lock_access(&self) -> Access {
+        let on = self
+            .vm
+            .env()
+            .and_then(|env| env.call_bool(&self.bridge, self.lock_access, &[]))
+            .unwrap_or(false);
+        if on { Access::Granted } else { Access::Missing }
+    }
+
+    /// The system's accessibility settings, where MeeGone's service is listed under its name.
+    /// The system has no public screen for one service (ADR 0052).
+    fn open_lock_access_settings(&self) -> Result<(), DataError> {
+        let env = self.vm.env()?;
+        match env.call_string(&self.bridge, self.open_lock_access, &[])? {
+            None => Ok(()),
+            Some(code) => Err(DataError::Unsupported(Problem::from_host(&code))),
+        }
+    }
+
+    /// `AccessibilityService.disableSelf`: the system turns the service off, as if the user had
+    /// in its settings.
+    fn turn_off_lock_access(&self) -> Result<(), DataError> {
+        let env = self.vm.env()?;
+        if env.call_bool(&self.bridge, self.turn_off_lock_access, &[])? {
+            Ok(())
+        } else {
+            Err(DataError::Failed(Problem::SystemFailed))
+        }
+    }
+
+    /// `AccessibilityService.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)`, the power button's
+    /// lock (SEC-05).
+    fn lock_now(&self) -> Result<(), DataError> {
+        let env = self.vm.env()?;
+        match env.call_string(&self.bridge, self.lock_now, &[])? {
+            None => Ok(()),
+            Some(code) if Problem::from_host(&code) == Problem::AccessDenied => {
+                Err(DataError::AccessDenied)
+            }
+            Some(code) => Err(DataError::Failed(Problem::from_host(&code))),
         }
     }
 }

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- MeeGone asks only for the access listed in SRS 8.1 (SEC-03). Being the home app is a role
-     the user grants in the system dialog (HOME-01). -->
+     the user grants in the system dialog (HOME-01), and Double-tap to lock's accessibility
+     service is turned on by the user in the system's settings (HOME-15). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
@@ -115,6 +116,26 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <!-- Double-tap to lock (HOME-15, ADR 0052): MeeGone's one accessibility service, which
+             only locks the screen, as the power button does (SEC-05). It is off until the user
+             turns it on in the system's accessibility settings, after Settings → Home said what
+             it reads, which is nothing (SEC-03, ONB-02), and screen_lock.xml asks for no events,
+             window content, keys or gestures. It must be exported for the system to bind it, as
+             SEC-04 allows, and only the system, which alone holds BIND_ACCESSIBILITY_SERVICE,
+             can. -->
+        <service
+            android:name=".ScreenLock"
+            android:exported="true"
+            android:label="@string/screen_lock_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/screen_lock" />
         </service>
 
         <!-- The daily image's check, MeeGone's one scheduled job (ARCH-07, ADR 0029). Only the

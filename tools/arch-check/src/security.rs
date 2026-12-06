@@ -6,10 +6,15 @@
 //!   catalogue, notification access (the system binds the listener), background scheduling and
 //!   vibration (only `performHapticFeedback`);
 //! - only the entries in [`EXPORTED_ALLOWED`] are reachable by other apps: the home entry and
-//!   the settings entry, both on `HomeActivity`, and the notification listener, each answering
-//!   only its own intent filters. Every component says whether it is exported (SEC-04);
-//! - no component is an accessibility service or a device administrator (SEC-03), or shows over
-//!   the lock screen or turns the screen on (SEC-05);
+//!   the settings entry, both on `HomeActivity`, the notification listener and Double-tap to
+//!   lock's accessibility service, each answering only its own intent filters. Every component
+//!   says whether it is exported (SEC-04);
+//! - no component is a device administrator, and only [`ACCESSIBILITY_SERVICE_ALLOWED`] is an
+//!   accessibility service (SEC-03, ADR 0052). Its configuration says exactly what
+//!   [`ACCESSIBILITY_CONFIG`] does, which asks for no events, window content, keys or gestures,
+//!   and the shipped Java never uses the [`FORBIDDEN`] APIs that would read the screen, act on
+//!   it or ask for more at run time. No component shows over the lock screen or turns the
+//!   screen on (SEC-05);
 //! - the app names its network security config, which refuses cleartext and trusts only the
 //!   system's certificates, with no exception for a domain or a debug build (SEC-01);
 //! - the app isn't debuggable, test-only or profileable from the shell (SEC-06);
@@ -74,7 +79,7 @@ pub struct Exported {
 
 /// Every component other apps may reach, and how. Exactly these are exported: an entry that
 /// matches nothing is reported, so the list stays true.
-pub const EXPORTED_ALLOWED: [Exported; 2] = [
+pub const EXPORTED_ALLOWED: [Exported; 3] = [
     Exported {
         component: "HomeActivity",
         permission: None,
@@ -93,23 +98,52 @@ pub const EXPORTED_ALLOWED: [Exported; 2] = [
         reason: "Events' notifications: only the system, which alone holds the permission, may \
                  bind it (EVT-04)",
     },
+    Exported {
+        component: "ScreenLock",
+        permission: Some("android.permission.BIND_ACCESSIBILITY_SERVICE"),
+        filters: &["android.accessibilityservice.AccessibilityService"],
+        reason: "Double-tap to lock, which only locks the screen: only the system, which alone \
+                 holds the permission, may bind it, once the user turns it on (HOME-15, \
+                 ADR 0052)",
+    },
 ];
 
-/// Permissions that would make a component a role SEC-03 rules out, as `(permission, role)`.
-const FORBIDDEN_ROLES: [(&str, &str); 2] = [
+/// Permissions that would make a component a role SEC-03 rules out, as `(permission, role, the
+/// one component that may take it)`.
+const ROLES: [(&str, &str, Option<&str>); 2] = [
     (
         "android.permission.BIND_ACCESSIBILITY_SERVICE",
         "an accessibility service",
+        Some(ACCESSIBILITY_SERVICE_ALLOWED),
     ),
     (
         "android.permission.BIND_DEVICE_ADMIN",
         "a device administrator",
+        None,
     ),
+];
+
+/// The one accessibility service: Double-tap to lock's, which only locks the screen (HOME-15,
+/// SEC-03, ADR 0052).
+pub const ACCESSIBILITY_SERVICE_ALLOWED: &str = "ScreenLock";
+
+/// Every attribute an accessibility service's configuration, an `<accessibility-service>`
+/// element, may have, as `(attribute, the value it must have, or None for any)`. Each must be
+/// written, so the configuration says what it asks for, and no other may be: the attributes
+/// left out ask the system for nothing, so it sends no events and the service can't read
+/// windows' content, filter keys, perform gestures, take screenshots or ask for touch
+/// exploration (SEC-03, ADR 0052).
+pub const ACCESSIBILITY_CONFIG: [(&str, Option<&str>); 4] = [
+    ("android:accessibilityFeedbackType", Some("feedbackGeneric")),
+    ("android:canRetrieveWindowContent", Some("false")),
+    ("android:description", None),
+    // Not a tool for people with disabilities, as Google Play asks it to say.
+    ("android:isAccessibilityTool", Some("false")),
 ];
 
 /// APIs the shipped Java never uses, as `(name, what it is, requirement)`. Each is matched as a
 /// whole word, outside comments and strings.
-pub const FORBIDDEN: [(&str, &str, &str); 22] = [
+pub const FORBIDDEN: [(&str, &str, &str); 29] = [
     (
         "WebView",
         "a web view, where downloaded pages would run",
@@ -142,6 +176,41 @@ pub const FORBIDDEN: [(&str, &str, &str); 22] = [
         "SEC-05",
     ),
     ("disableKeyguard", "turning the lock screen off", "SEC-05"),
+    (
+        "setServiceInfo",
+        "an accessibility service asking at run time for more than its configuration",
+        "SEC-03",
+    ),
+    (
+        "getRootInActiveWindow",
+        "reading the screen through accessibility",
+        "SEC-03",
+    ),
+    (
+        "getWindows",
+        "reading the screen through accessibility",
+        "SEC-03",
+    ),
+    (
+        "getWindowsOnAllDisplays",
+        "reading the screen through accessibility",
+        "SEC-03",
+    ),
+    (
+        "takeScreenshot",
+        "a screenshot through accessibility",
+        "SEC-03",
+    ),
+    (
+        "GLOBAL_ACTION_TAKE_SCREENSHOT",
+        "a screenshot through accessibility",
+        "SEC-03",
+    ),
+    (
+        "dispatchGesture",
+        "acting on other apps through accessibility",
+        "SEC-03",
+    ),
     ("ANDROID_ID", "the device's identifier", "PRIV-01"),
     (
         "AdvertisingIdClient",
@@ -542,7 +611,8 @@ fn aapt2_attribute(text: &str) -> Option<(String, String)> {
 }
 
 /// Where `manifest`, read from `file`, asks for access SRS 8.1 doesn't list (SEC-03), lets
-/// other apps reach more than [`EXPORTED_ALLOWED`] (SEC-04), takes a role SEC-03 rules out,
+/// other apps reach more than [`EXPORTED_ALLOWED`] (SEC-04), takes a role SEC-03 rules out or
+/// one only [`ACCESSIBILITY_SERVICE_ALLOWED`] may take,
 /// shows over the lock screen (SEC-05), allows cleartext (SEC-01), or is a debug build
 /// (SEC-06); and which entries of the allowed lists it no longer needs. With `written`, as in a
 /// source manifest, every component must also say whether it is exported.
@@ -583,12 +653,19 @@ pub fn manifest_violations(file: &str, manifest: &Manifest, written: bool) -> Ve
                  `android:exported`, false unless other apps must reach it (SEC-04)"
             ));
         }
-        if let Some(permission) = &component.permission {
-            if let Some((_, role)) = FORBIDDEN_ROLES.iter().find(|(name, _)| name == permission) {
-                report(format!(
-                    "`{file}:{line}` makes `{name}` {role}, which MeeGone never is (SEC-03)"
-                ));
-            }
+        let role = component
+            .permission
+            .as_deref()
+            .and_then(|permission| ROLES.iter().find(|(role, ..)| *role == permission));
+        match role {
+            Some((_, role, Some(allowed))) if name != allowed => report(format!(
+                "`{file}:{line}` makes `{name}` {role}; only `{allowed}`, Double-tap to lock's, \
+                 may be (SEC-03, ADR 0052)"
+            )),
+            Some((_, role, None)) => report(format!(
+                "`{file}:{line}` makes `{name}` {role}, which MeeGone never is (SEC-03)"
+            )),
+            _ => {}
         }
         if component.over_lock_screen {
             report(format!(
@@ -605,8 +682,8 @@ pub fn manifest_violations(file: &str, manifest: &Manifest, written: bool) -> Ve
         else {
             report(format!(
                 "`{file}:{line}` lets other apps reach the {kind} `{name}`; only the home \
-                 entry, the settings entry and the notification listener may be, as \
-                 EXPORTED_ALLOWED lists (SEC-04)"
+                 entry, the settings entry, the notification listener and Double-tap to lock's \
+                 accessibility service may be, as EXPORTED_ALLOWED lists (SEC-04)"
             ));
             continue;
         };
@@ -836,6 +913,64 @@ pub fn xml_violations(file: &str, xml: &str) -> Vec<Violation> {
         .collect()
 }
 
+/// Whether XML `text` configures an accessibility service: its root is an
+/// `<accessibility-service>`.
+pub fn configures_accessibility(xml: &str) -> bool {
+    source_elements(xml)
+        .first()
+        .is_some_and(|element| element.name == "accessibility-service")
+}
+
+/// Where the accessibility service's configuration `xml`, read from `file`, has an attribute
+/// [`ACCESSIBILITY_CONFIG`] doesn't list, which would ask the system for more than locking the
+/// screen needs, or leaves one out, or gives one another value (SEC-03, ADR 0052).
+pub fn accessibility_config_violations(file: &str, xml: &str) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    let elements = source_elements(xml);
+    for element in &elements {
+        let line = element.line;
+        if element.name != "accessibility-service" {
+            violations.push(Violation(format!(
+                "`{file}:{line}` has a `{}`; an accessibility service's configuration is one \
+                 `accessibility-service` element and asks for nothing (SEC-03, ADR 0052)",
+                element.name
+            )));
+            continue;
+        }
+        for (attribute, value) in &element.attributes {
+            if attribute.starts_with("xmlns:") {
+                continue;
+            }
+            match ACCESSIBILITY_CONFIG
+                .iter()
+                .find(|(name, _)| name == attribute)
+            {
+                None => violations.push(Violation(format!(
+                    "`{file}:{line}` asks for `{attribute}=\"{value}\"`; Double-tap to lock's \
+                     service asks for nothing but to lock the screen, as ACCESSIBILITY_CONFIG \
+                     lists (SEC-03, ADR 0052)"
+                ))),
+                Some((_, Some(expected))) if value != expected => {
+                    violations.push(Violation(format!(
+                        "`{file}:{line}` says `{attribute}=\"{value}\"`; it must say \
+                         \"{expected}\" (SEC-03, ADR 0052)"
+                    )));
+                }
+                _ => {}
+            }
+        }
+        for (attribute, _) in ACCESSIBILITY_CONFIG {
+            if element.get(attribute).is_none() {
+                violations.push(Violation(format!(
+                    "`{file}:{line}` doesn't say `{attribute}`; the configuration says each of \
+                     ACCESSIBILITY_CONFIG, so it is plain what it asks for (SEC-03, ADR 0052)"
+                )));
+            }
+        }
+    }
+    violations
+}
+
 /// Every manifest and other XML file of the source sets that ship, relative to `root`.
 pub fn shipped_xml_files(root: &Path) -> Result<BTreeSet<String>, String> {
     Ok(xml_files(root)?
@@ -950,6 +1085,17 @@ mod tests {
             </intent-filter>
         </service>
         <service
+            android:name=".ScreenLock"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/screen_lock" />
+        </service>
+        <service
             android:name=".ImageJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
@@ -1008,6 +1154,16 @@ mod tests {
                   E: action (line=144)
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.service.notification.NotificationListenerService" (Raw: "android.service.notification.NotificationListenerService")
           E: service (line=150)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="io.github.twonet.meegone.ScreenLock" (Raw: "io.github.twonet.meegone.ScreenLock")
+            A: http://schemas.android.com/apk/res/android:permission(0x01010006)="android.permission.BIND_ACCESSIBILITY_SERVICE" (Raw: "android.permission.BIND_ACCESSIBILITY_SERVICE")
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=true
+              E: intent-filter (line=155)
+                  E: action (line=156)
+                    A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.accessibilityservice.AccessibilityService" (Raw: "android.accessibilityservice.AccessibilityService")
+              E: meta-data (line=158)
+                A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.accessibilityservice" (Raw: "android.accessibilityservice")
+                A: http://schemas.android.com/apk/res/android:resource(0x01010025)=@0x7f100003
+          E: service (line=162)
             A: http://schemas.android.com/apk/res/android:name(0x01010003)="io.github.twonet.meegone.ImageJobService" (Raw: "io.github.twonet.meegone.ImageJobService")
             A: http://schemas.android.com/apk/res/android:permission(0x01010006)="android.permission.BIND_JOB_SERVICE" (Raw: "android.permission.BIND_JOB_SERVICE")
             A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
@@ -1045,7 +1201,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(names(&source), names(&built));
-        assert_eq!(source.components.len(), 3);
+        assert_eq!(source.components.len(), 4);
         for (source, built) in source.components.iter().zip(&built.components) {
             assert_eq!(
                 (
@@ -1188,14 +1344,22 @@ mod tests {
 
     #[test]
     fn roles_and_the_lock_screen_are_refused() {
-        // SEC-03
+        // SEC-03, ADR 0052: Double-tap to lock's service alone may be an accessibility service.
         let accessibility = MANIFEST.replace(
             "android.permission.BIND_JOB_SERVICE",
             "android.permission.BIND_ACCESSIBILITY_SERVICE",
         );
         assert_one(
             &source_violations(&accessibility),
-            "an accessibility service",
+            "makes `ImageJobService` an accessibility service; only `ScreenLock`",
+        );
+        let admin = MANIFEST.replace(
+            "android.permission.BIND_JOB_SERVICE",
+            "android.permission.BIND_DEVICE_ADMIN",
+        );
+        assert_one(
+            &source_violations(&admin),
+            "a device administrator, which MeeGone never is",
         );
         // SEC-05
         let over = MANIFEST.replace(
@@ -1203,6 +1367,87 @@ mod tests {
             r#"<activity android:showWhenLocked="true" android:name=".HomeActivity""#,
         );
         assert_one(&source_violations(&over), "show over the lock screen");
+    }
+
+    /// Double-tap to lock's configuration, which passes.
+    const ACCESSIBILITY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<!-- A comment with android:canRetrieveWindowContent="true" in it. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/screen_lock_description"
+    android:isAccessibilityTool="false" />
+"#;
+
+    fn config_violations(xml: &str) -> Vec<String> {
+        accessibility_config_violations("screen_lock.xml", xml)
+            .into_iter()
+            .map(|violation| violation.0)
+            .collect()
+    }
+
+    #[test]
+    fn the_accessibility_service_asks_for_nothing_but_to_lock() {
+        // SEC-03, ADR 0052
+        assert!(configures_accessibility(ACCESSIBILITY));
+        assert!(!configures_accessibility(MANIFEST));
+        assert_eq!(config_violations(ACCESSIBILITY), Vec::<String>::new());
+
+        let events = ACCESSIBILITY.replace(
+            r#"android:isAccessibilityTool="false""#,
+            r#"android:isAccessibilityTool="false"
+    android:accessibilityEventTypes="typeAllMask""#,
+        );
+        assert_one(
+            &config_violations(&events),
+            "asks for `android:accessibilityEventTypes=\"typeAllMask\"`",
+        );
+        let content = ACCESSIBILITY.replace(
+            r#"android:canRetrieveWindowContent="false""#,
+            r#"android:canRetrieveWindowContent="true""#,
+        );
+        assert_one(
+            &config_violations(&content),
+            "says `android:canRetrieveWindowContent=\"true\"`",
+        );
+        let unsaid = ACCESSIBILITY.replace(r#"    android:isAccessibilityTool="false""#, "");
+        assert_one(
+            &config_violations(&unsaid),
+            "doesn't say `android:isAccessibilityTool`",
+        );
+        let nested = ACCESSIBILITY.replace(
+            r#"android:isAccessibilityTool="false" />"#,
+            r#"android:isAccessibilityTool="false">
+    <magnification-settings />
+</accessibility-service>"#,
+        );
+        assert_one(
+            &config_violations(&nested),
+            "has a `magnification-settings`",
+        );
+    }
+
+    #[test]
+    fn the_accessibility_service_never_reads_the_screen_at_run_time() {
+        // SEC-03, ADR 0052
+        let java = |code: &str| -> Vec<String> {
+            java_violations(&[("ScreenLock.java".to_owned(), code.to_owned())], &[])
+                .into_iter()
+                .map(|violation| violation.0)
+                .collect()
+        };
+        assert_eq!(
+            java("boolean lock() { return performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN); }"),
+            Vec::<String>::new()
+        );
+        assert_one(
+            &java("void read() { getRootInActiveWindow(); }"),
+            "reading the screen through accessibility",
+        );
+        assert_one(
+            &java("void more(AccessibilityServiceInfo info) { setServiceInfo(info); }"),
+            "asking at run time for more than its configuration",
+        );
     }
 
     #[test]

@@ -6,12 +6,14 @@ use std::path::{Path, PathBuf};
 use arch_check::Violation;
 use arch_check::l10n::{read, shipped_java_files};
 use arch_check::security::{
-    Manifest, NETWORK_ALLOWED, java_violations, manifest_violations, network_config_violations,
-    shipped_xml_files, xml_violations,
+    Manifest, NETWORK_ALLOWED, accessibility_config_violations, configures_accessibility,
+    java_violations, manifest_violations, network_config_violations, shipped_xml_files,
+    xml_violations,
 };
 
 const MANIFEST: &str = "android/app/src/main/AndroidManifest.xml";
 const NETWORK_CONFIG: &str = "android/app/src/main/res/xml/network_security_config.xml";
+const ACCESSIBILITY_CONFIG: &str = "android/app/src/main/res/xml/screen_lock.xml";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -61,8 +63,31 @@ fn the_network_config_refuses_cleartext_and_trusts_only_the_system() {
 }
 
 #[test]
+fn the_one_accessibility_service_asks_for_nothing_but_to_lock_the_screen() {
+    // SEC-03, ADR 0052: Double-tap to lock's configuration is the only one, and asks for no
+    // events, window content, keys or gestures.
+    let configs: Vec<String> = shipped_xml_files(&root())
+        .expect("the XML files can be listed")
+        .into_iter()
+        .filter(|file| configures_accessibility(&read(&root(), file)))
+        .collect();
+    assert_eq!(
+        configs,
+        [ACCESSIBILITY_CONFIG],
+        "the accessibility service configurations"
+    );
+    assert_none(
+        &accessibility_config_violations(
+            ACCESSIBILITY_CONFIG,
+            &read(&root(), ACCESSIBILITY_CONFIG),
+        ),
+        "the accessibility service asks for more than locking the screen needs",
+    );
+}
+
+#[test]
 fn the_shipped_java_stays_off_forbidden_apis_and_connects_only_from_the_bridge() {
-    // SEC-02, SEC-05, PRIV-01, PRIV-02, PRIV-03
+    // SEC-02, SEC-03, SEC-05, PRIV-01, PRIV-02, PRIV-03
     let files = shipped_java_files(&root()).expect("the Java sources can be listed");
     assert!(
         files.iter().any(|file| file.ends_with("/Bridge.java")),

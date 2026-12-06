@@ -8,6 +8,7 @@
 | 0.2 | 2026-12-04 | The design reference's visual language and motion (ADR 0045): sections 5.2 and 5.3, HOME-09, ANIM-11, ANIM-24, ANIM-25 to ANIM-32. EVT-14, APPS-14, FOLD-03 and FOLD-07 as built (ADR 0046, ADR 0047). The N9's squircle for every icon (ADR 0048): APPS-15 and section 5.2. |
 | 0.3 | 2026-12-06 | Recent shows two columns, 2×2, by default, which settles Q3 (#46, ADR 0050): REC-05 and AC-13. |
 | 0.4 | 2026-12-06 | A compact Now playing card under the Events header, which settles Q4 (#47, ADR 0051): F3, EVT-04, EVT-05, EVT-13, EVT-15, ANIM-20, sections 5.1, 5.2, 7.3, 7.4 and 8.1, AC-12 and AC-22. |
+| 0.5 | 2026-12-07 | Double-tap to lock, off by default, through an accessibility service that only locks the screen (ADR 0052): HOME-15, SET-02, SEC-03, SEC-04, sections 7.1, 7.4, 7.6, 8.1 and 10, AC-23 and Appendix A. |
 
 ## Contents
 
@@ -217,6 +218,7 @@ Additions the N9 didn't have: app search, app shortcuts in the long-press menu, 
 | HOME-12 | On phones the home shall stay in portrait. On large screens (smallest width 600 dp or more) it shall support every orientation and window size and adapt its layout. | Must |
 | HOME-13 | Switching views shall never depend on swiping in from a screen edge, so it doesn't compete with the system Back gesture. | Must |
 | HOME-14 | Applications shall always leave at least one row of empty space below its last row, so the home menu (HOME-10) can always be reached. | Must |
+| HOME-15 | With Double-tap to lock on, two quick taps on empty space in Events, Applications or Recent, with nothing open over the views, shall lock the device as its power button does, so unlocking asks for what it always asks. It is off by default. Switching it on in Settings → Home says in one plain sentence that it needs MeeGone's accessibility service, which reads nothing on the screen (ONB-02), and opens the system's accessibility settings, where the user turns the service on. Switching it off turns the service off. | Could |
 
 ### 4.2 Applications view (APPS, FOLD, SRCH)
 
@@ -389,7 +391,7 @@ Swipe-to-dismiss is deliberately not used in Events or Recent, because horizonta
 | ID | Requirement | Priority |
 |---|---|---|
 | SET-01 | Launcher settings shall be reachable from the home menu (HOME-10) and from the system's home-app settings entry where the platform provides one. | Must |
-| SET-02 | Settings shall contain only these groups. **Appearance:** Theme. **Home:** Home button opens (last view, or always Applications), Wrap-around. **Applications:** Hidden apps. **Recent:** Time window. **Lock-screen image:** Daily image, Region, Use mobile data, Show card in Events, Update now, Reset lock screen to home wallpaper, last-update status. **Access:** default home app, notification access, usage access (status and a shortcut for each). **About.** Items for Should and Could features appear only when those features ship. | Must |
+| SET-02 | Settings shall contain only these groups. **Appearance:** Theme. **Home:** Home button opens (last view, or always Applications), Wrap-around, Double-tap to lock. **Applications:** Hidden apps. **Recent:** Time window. **Lock-screen image:** Daily image, Region, Use mobile data, Show card in Events, Update now, Reset lock screen to home wallpaper, last-update status. **Access:** default home app, notification access, usage access (status and a shortcut for each). **About.** Items for Should and Could features appear only when those features ship. | Must |
 | SET-03 | Changes shall take effect immediately. There is no Save button. | Must |
 | SET-04 | v1 shall have no more than 12 user-adjustable options (simplicity budget, section 7.1). | Must |
 | SET-05 | About shall show the version, open-source licences, the privacy notice and the non-affiliation statement (LEGAL-05). | Must |
@@ -532,8 +534,8 @@ All performance figures apply to the reference device (section 1.3).
 |---|---|---|
 | SEC-01 | All network traffic shall use HTTPS with the platform's certificate validation. Unencrypted traffic is disabled. | Must |
 | SEC-02 | Downloaded data shall be treated as untrusted: size limits, type checks and bounded decoding (WALL-06, WALL-07). Text details are shown as plain text. Links open only in the external browser and only over HTTPS. | Must |
-| SEC-03 | MeeGone shall request only the access listed in section 8.1. It never requests contacts, location, phone, camera, microphone, broad storage access, accessibility services or device administration. | Must |
-| SEC-04 | Only the parts the platform requires (the home entry, the settings entry and the notification listener) shall be reachable by other apps. | Must |
+| SEC-03 | MeeGone shall request only the access listed in section 8.1. It never requests contacts, location, phone, camera, microphone, broad storage access or device administration. Its one accessibility service, for Double-tap to lock (HOME-15), is off until the user turns it on, receives no accessibility events, reads no window content and does nothing but lock the screen. | Must |
+| SEC-04 | Only the parts the platform requires (the home entry, the settings entry, the notification listener and Double-tap to lock's accessibility service) shall be reachable by other apps, and the listener and the service only by the system. | Must |
 | SEC-05 | MeeGone shall not replace, cover or weaken the system lock screen. | Must |
 | SEC-06 | Release builds shall contain no debug features or test endpoints. | Must |
 
@@ -616,7 +618,7 @@ This section constrains the shape of the solution without choosing technologies.
 | Scheduled background jobs | 1: the daily image |
 | External network services | 1: the Bing image feed |
 | Servers and accounts | 0 |
-| Special access requested | 2, both optional: notifications, usage |
+| Special access requested | 3, all optional: notifications, usage, the accessibility service for Double-tap to lock |
 
 ### 7.2 Principles
 
@@ -699,6 +701,7 @@ flowchart TB
 | Layout item | identity, kind (app or folder), position, parent folder | Layout store |
 | Folder | identity, name | Layout store |
 | Settings | theme, Home target, wrap-around, Recent density and window, hidden apps, image options (on/off, region, mobile data, show card), apps removed from Recent | Settings store |
+| Double-tap to lock | on or off | The system: on while MeeGone's accessibility service is |
 | Image record | date, region, title, attribution, info link, image file, time applied, applied-wallpaper marker, last status | Image cache |
 | Notification group | app, items (title, text, time, actions, clearable) | Memory only |
 | Now playing | app, track, artist, art, playing or paused, what the player offers | Memory only |
@@ -735,6 +738,7 @@ sequenceDiagram
 | Notification access missing or revoked | Events shows its explainer card (EVT-03). Other views are unaffected. |
 | Usage access missing or revoked | Recent shows its explainer card (REC-02). |
 | MeeGone isn't the default home app | Banner (ONB-04). |
+| Double-tap to lock's service turned off in the system's settings | Settings → Home shows it off, and a double-tap does nothing (HOME-15). |
 | Feed unreachable, feed format changed, or invalid image | Keep the current wallpaper, show the status (WALL-16), retry with back-off (REL-04). After 3 days of failures, Settings shows "Daily image unavailable" with Try again. |
 | Wallpaper can't be set (policy or device) | The feature shows as unavailable, with the reason (WALL-13). |
 | Low storage | Skip the download and show the status. |
@@ -752,13 +756,14 @@ sequenceDiagram
 | App catalogue: apps, profiles, shortcuts, install and removal events | Applications, Recent | Available to home apps; shortcuts only while MeeGone is the default | Menus show no shortcuts |
 | Notification access | Events, and through players' notifications their media sessions for the Now playing card | Special access, in system settings | Explainer card |
 | Usage access | Recent | Special access, in system settings | Explainer card |
+| Accessibility service | Double-tap to lock, which only locks the screen | Special access, in system settings, after Settings → Home says what it reads, which is nothing | Double-tap to lock stays off |
 | Setting the wallpaper | Lock-screen image | Granted at install | Feature unavailable |
 | Network and network state | Image download | Granted at install | Retry later |
 | Uninstall requests | ✕ in edit mode | Granted at install; the system confirms each uninstall | No ✕ shown |
 | Background scheduling | Daily image job | Available to all apps | Check at the next MeeGone start |
 | Next alarm | Events header | No permission needed | Alarm row hidden |
 | Vibration | Haptics | Granted at install | No haptics |
-| System settings screens: access, app info, wallpaper, default apps | Shortcuts from Settings and menus | Available to all apps | Show written instructions instead |
+| System settings screens: access, accessibility, app info, wallpaper, default apps | Shortcuts from Settings and menus | Available to all apps | Show written instructions instead |
 | Web browser | More info links, web search | Available to all apps | Link hidden |
 
 ### 8.2 Bing image-of-the-day feed
@@ -797,6 +802,7 @@ sequenceDiagram
 | AC-20 | **Given** the reference device, **when** Home is pressed 50 times from an app, **then** the 95th-percentile time to a responsive home is 300 ms or less; during 30 s of view swiping, no more than 1 % of frames miss their deadline. | PERF-01, PERF-03 |
 | AC-21 | **Given** Events is showing, **when** notification access is revoked, **then** the explainer card replaces the list without a crash and Applications works normally. | REL-01, EVT-03 |
 | AC-22 | **Given** an app is playing music, **when** Events shows, **then** a Now playing card under the header shows the track and its artist, which the list leaves out; Pause pauses the player and the card then offers Play; and the card goes when the app withdraws its notification. | EVT-05, EVT-15 |
+| AC-23 | **Given** Double-tap to lock is on, **when** the user double-taps empty space in Events, Applications or Recent, **then** the device locks as with its power button, and unlocking asks for the usual PIN, pattern, password or biometric. With a menu, folder, search, edit mode or close mode open, or once Double-tap to lock is off, a double-tap does nothing. | HOME-15, SEC-05 |
 
 ---
 
@@ -813,7 +819,6 @@ sequenceDiagram
 | Icon packs, custom themes, accent colour pickers | Outside the simplicity budget. |
 | The daily image as a dimmed home background | Conflicts with P3. Revisit after user feedback (Q6). |
 | Private space on newer Android versions | Revisit in v1.x. |
-| Double-tap to lock | Needs accessibility or device-admin privileges (SEC-03). |
 | Cloud sync of the layout | The system backup (APPS-21) covers moving to a new device. |
 
 ## 11. Open questions
@@ -842,3 +847,4 @@ sequenceDiagram
 | Simple architecture | Section 7; ARCH-01 to ARCH-09; SET-04 |
 | Nokia N9 as the UX and UI reference | Sections 2.2, 3 and 5; HOME-02 to HOME-06; APPS-02 to APPS-12; REC-03 to REC-07 |
 | Without a technology stack | Section 1.1; constraint C7 |
+| Double-tap to lock the screen | HOME-15; SET-02; SEC-03, SEC-04; section 8.1; AC-23 |

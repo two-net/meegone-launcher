@@ -23,6 +23,9 @@ pub struct AccessStatus {
     pub notifications: bool,
     /// Usage access is granted (REC-02).
     pub usage: bool,
+    /// MeeGone's accessibility service is on, so Settings → Home → Double-tap to lock shows on
+    /// (HOME-15, ADR 0052).
+    pub lock: bool,
     /// The item whose shortcut found no system screen, so its instructions show instead.
     pub instructions: Option<AccessItem>,
 }
@@ -33,6 +36,7 @@ impl AccessStatus {
             default_home: state.default_home,
             notifications: state.notification_access == Access::Granted,
             usage: state.usage_access == Access::Granted,
+            lock: state.lock_access == Access::Granted,
             instructions: state.instructions.as_ref().map(|(item, _)| *item),
         }
     }
@@ -93,6 +97,8 @@ impl SetupView {
             AccessItem::DefaultHome => SettingsIntent::RequestDefaultHome,
             AccessItem::Notifications => SettingsIntent::OpenNotificationAccess,
             AccessItem::Usage => SettingsIntent::OpenUsageAccess,
+            // Setup never asks for it (ADR 0052), but it opens the same screen as Settings.
+            AccessItem::Lock => SettingsIntent::OpenLockAccess,
         });
     }
 
@@ -144,6 +150,17 @@ impl SettingsView {
     /// HOME-04
     pub fn wrap_around_toggled(&self, on: bool) {
         self.dispatch.send(SettingsIntent::SetWrapAround(on));
+    }
+
+    /// Double-tap to lock switched on, once the user chose to go on after reading what its
+    /// accessibility service does: the system's accessibility settings open (HOME-15, ONB-02).
+    pub fn lock_access_tapped(&self) {
+        self.dispatch.send(SettingsIntent::OpenLockAccess);
+    }
+
+    /// Double-tap to lock switched off: its service turns itself off (HOME-15, SET-03).
+    pub fn lock_turned_off(&self) {
+        self.dispatch.send(SettingsIntent::TurnOffLockAccess);
     }
 
     /// The default-home-app item of the Access group (SET-02, HOME-01).

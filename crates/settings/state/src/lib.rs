@@ -23,6 +23,9 @@ pub struct SettingsState {
     pub default_home: bool,
     pub notification_access: Access,
     pub usage_access: Access,
+    /// Settings → Home → Double-tap to lock: on while the user has MeeGone's accessibility
+    /// service on, which the system keeps (HOME-15, ADR 0052).
+    pub lock_access: Access,
     /// MeeGone isn't the default home app and the user hasn't dismissed or answered the banner
     /// today, so the home views show it (ONB-04).
     pub home_banner: bool,
@@ -159,6 +162,9 @@ pub enum AccessItem {
     Notifications,
     /// Usage access, for Recent (REC-02).
     Usage,
+    /// MeeGone's accessibility service, for Double-tap to lock (HOME-15). Settings → Home shows
+    /// it as that switch, not in the Access group, and setup never asks for it (ADR 0052).
+    Lock,
 }
 
 #[derive(Debug)]
@@ -170,6 +176,12 @@ pub enum SettingsIntent {
     SetHomeTarget(HomeTarget),
     /// HOME-04
     SetWrapAround(bool),
+    /// Double-tap to lock switched on, once the user read what its accessibility service does
+    /// and chose to go on (HOME-15, ONB-02): the system's accessibility settings open, where
+    /// only the user can turn the service on (ADR 0052).
+    OpenLockAccess,
+    /// Double-tap to lock switched off: the service turns itself off at once (HOME-15, SET-03).
+    TurnOffLockAccess,
     OpenNotificationAccess,
     OpenUsageAccess,
     /// Opens the system dialog for choosing the default home app, from the banner, Settings →
@@ -238,6 +250,7 @@ impl SettingsHolder {
         self.state.default_home = self.system.is_default_home();
         self.state.notification_access = self.notifications.access();
         self.state.usage_access = self.usage.access();
+        self.state.lock_access = self.system.lock_access();
         let dismissed = settings
             .home_banner_dismissed_ms
             .max(self.banner_dismissed_ms);
@@ -463,6 +476,19 @@ impl StateHolder for SettingsHolder {
             SettingsIntent::SetTheme(theme) => self.change(|s| s.theme = theme),
             SettingsIntent::SetHomeTarget(target) => self.change(|s| s.home_target = target),
             SettingsIntent::SetWrapAround(on) => self.change(|s| s.wrap_around = on),
+            SettingsIntent::OpenLockAccess => {
+                let result = self.system.open_lock_access_settings();
+                self.opened(AccessItem::Lock, result);
+            }
+            SettingsIntent::TurnOffLockAccess => {
+                self.state.instructions = None;
+                self.state.problem = self
+                    .system
+                    .turn_off_lock_access()
+                    .err()
+                    .map(|error| error.problem());
+                self.refresh();
+            }
             SettingsIntent::OpenNotificationAccess => {
                 let result = self.notifications.open_access_settings();
                 self.opened(AccessItem::Notifications, result);
@@ -726,9 +752,89 @@ mod tests {
     }
 
     #[test]
+    fn double_tap_to_lock_is_on_while_its_service_is() {
+        // HOME-15, ADR 0052: the system keeps it, so nothing is saved, and a service turned off
+        // in the system's settings shows off when MeeGone comes back.
+        let (fakes, store, mut holder) = setup();
+        assert_eq!(holder.state().lock_access, Access::Missing);
+
+        *fakes.system.lock_access.lock().unwrap() = Access::Granted;
+        holder.handle(SettingsIntent::Refresh);
+        assert_eq!(holder.state().lock_access, Access::Granted);
+
+        *fakes.system.lock_access.lock().unwrap() = Access::Missing;
+        holder.handle(SettingsIntent::Refresh);
+        assert_eq!(holder.state().lock_access, Access::Missing);
+        assert_eq!(store.get(), Settings::default());
+    }
+
+    #[test]
+    fn switching_double_tap_to_lock_on_opens_the_accessibility_settings() {
+        // HOME-15: only the user can turn the service on, there; it shows on when they come
+        // back with it on.
+        let (fakes, _, mut holder) = setup();
+
+        holder.handle(SettingsIntent::OpenLockAccess);
+
+        assert_eq!(*fakes.system.lock_settings_opened.lock().unwrap(), 1);
+        assert_eq!(holder.state().lock_access, Access::Missing);
+        assert_eq!(holder.state().problem, None);
+        *fakes.system.lock_access.lock().unwrap() = Access::Granted;
+        holder.handle(SettingsIntent::Refresh);
+        assert_eq!(holder.state().lock_access, Access::Granted);
+    }
+
+    #[test]
+    fn without_accessibility_settings_double_tap_to_lock_shows_written_instructions() {
+        // SRS 8.1: below the switch, until Settings is opened again or MeeGone comes back.
+        let (fakes, _, mut holder) = setup();
+        let instructions = Problem::LockAccessInstructions;
+        *fakes.system.error.lock().unwrap() = Some(DataError::Unsupported(instructions));
+
+        holder.handle(SettingsIntent::OpenLockAccess);
+
+        assert_eq!(
+            holder.state().instructions,
+            Some((AccessItem::Lock, instructions))
+        );
+        assert_eq!(holder.state().problem, None);
+        *fakes.system.error.lock().unwrap() = None;
+        holder.handle(SettingsIntent::Refresh);
+        assert_eq!(holder.state().instructions, None);
+    }
+
+    #[test]
+    fn switching_double_tap_to_lock_off_turns_its_service_off_at_once() {
+        // HOME-15, SET-03
+        let (fakes, _, mut holder) = setup();
+        *fakes.system.lock_access.lock().unwrap() = Access::Granted;
+        holder.handle(SettingsIntent::Refresh);
+
+        holder.handle(SettingsIntent::TurnOffLockAccess);
+
+        assert_eq!(holder.state().lock_access, Access::Missing);
+        assert_eq!(*fakes.system.lock_access.lock().unwrap(), Access::Missing);
+        assert_eq!(holder.state().problem, None);
+    }
+
+    #[test]
+    fn a_service_that_wont_turn_off_stays_on_and_says_why() {
+        let (fakes, _, mut holder) = setup();
+        *fakes.system.lock_access.lock().unwrap() = Access::Granted;
+        *fakes.system.error.lock().unwrap() = Some(DataError::Failed(Problem::SystemFailed));
+
+        holder.handle(SettingsIntent::TurnOffLockAccess);
+
+        assert_eq!(holder.state().lock_access, Access::Granted);
+        assert_eq!(holder.state().problem, Some(Problem::SystemFailed));
+    }
+
+    #[test]
     fn reset_launcher_restores_settings_own_options_and_nothing_else() {
-        // SET-06, ADR 0002: each feature restores the fields it writes.
-        let (_, store, mut holder) = setup();
+        // SET-06, ADR 0002: each feature restores the fields it writes. The access the user
+        // allowed stays, Double-tap to lock's service among it (ADR 0052).
+        let (fakes, store, mut holder) = setup();
+        *fakes.system.lock_access.lock().unwrap() = Access::Granted;
         holder.handle(SettingsIntent::SetTheme(ThemeChoice::Dark));
         holder.handle(SettingsIntent::SetHomeTarget(HomeTarget::Applications));
         holder.handle(SettingsIntent::SetWrapAround(false));
@@ -753,6 +859,7 @@ mod tests {
         assert_eq!(settings.setup_install_ms, Some(0));
         assert_eq!(holder.state().theme, defaults.theme);
         assert!(holder.state().wrap_around);
+        assert_eq!(holder.state().lock_access, Access::Granted);
     }
 
     const INSTALLED_MS: u64 = 1_763_200_000_000;

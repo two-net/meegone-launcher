@@ -293,7 +293,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     // The Now playing card under the Events header (EVT-15, ADR 0051):
     private static final int NOW_PLAYING_SHOWN = 193; // 1 while it shows
     private static final int NOW_PLAYING_REVISION = 194; // changes when what it shows changes
-    private static final int FRAME_SIZE = 195;
+    private static final int DOUBLE_TAP_LOCK = 195; // 1 on, 0 off, -1 not offered
+    private static final int FRAME_SIZE = 196;
     /** The parts of MeeGone that fail on their own, as the Rust app's {@code Feature} numbers them. */
     private static final int FEATURE_APPLICATIONS = 0;
     private static final int FEATURE_EVENTS = 1;
@@ -326,6 +327,13 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private static final int SEARCH_OFFERED = 32; // screen readers can open search
     /** An open folder's columns, as {@code FOLDER_COLUMNS} in the Rust app. */
     private static final int FOLDER_COLUMNS = 4;
+    /** No tap on empty space waits for a second one (HOME-15). */
+    private static final long NO_TAP = Long.MIN_VALUE;
+    /**
+     * Two touches closer in time than this are a bounce of one finger, not a double-tap: Android's
+     * own floor, which {@code ViewConfiguration} doesn't publish (HOME-15).
+     */
+    private static final long DOUBLE_TAP_MIN_MS = 40;
     /** A zero-width space: added to an announcement that repeats the last, so it is read. */
     private static final String UNSPOKEN = "\u200B";
 
@@ -546,6 +554,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private final Rect folderIcon = new Rect();
     private final int menuMargin;
     private final int touchSlop;
+    /** How far apart two taps may land and still be a double-tap (HOME-15), in px. */
+    private final int doubleTapSlop;
     /** Asks the Rust app about a finger held on empty space (HOME-10). */
     private final Runnable longPress = this::longPressed;
     private final Matrix inverse = new Matrix();
@@ -570,6 +580,14 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     private float tapY;
     private long tapTime;
     private boolean tapping;
+    /**
+     * When the last tap on empty space was lifted, where it went down, and on which view, so the
+     * next can make a double-tap (HOME-15); {@link #NO_TAP} after anything else.
+     */
+    private long emptyTapUp = NO_TAP;
+    private float emptyTapX;
+    private float emptyTapY;
+    private int emptyTapView;
     private boolean framePosted;
     private int announced = -1;
     /** The view is changing at a view element's or a key's request, which reads it itself. */
@@ -680,6 +698,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     HomeViews(Context context) {
         super(context);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        doubleTapSlop = ViewConfiguration.get(context).getScaledDoubleTapSlop();
         menuMargin = dp(16);
         footMargin = dp(16);
         toastMargin = dp(76);
@@ -1025,6 +1044,19 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 String message = nativeWrapAround(on);
                 apply();
                 toast(message);
+            }
+
+            @Override
+            public void doubleTapToLock(boolean on) {
+                if (on) {
+                    // The switch stays off until the user turns the service on (ADR 0052).
+                    apply();
+                    confirmLockAccess();
+                } else {
+                    String message = nativeLockOff();
+                    apply();
+                    toast(message);
+                }
             }
         });
         homeSettings.setVisibility(GONE);
@@ -1499,6 +1531,7 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             childClaimed = false;
             swallowing = menuOpen() && !isOver(menu, event.getX(), event.getY());
             if (swallowing) {
+                emptyTapUp = NO_TAP;
                 nativeMenu(CLOSE_MENU);
                 apply();
             }
@@ -1522,7 +1555,8 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      * In Recent's close mode, a tap where nothing takes taps leaves it (REC-07), and so does one
      * in Applications' edit mode, as Done does (APPS-12, ADR 0047): a finger lifted within the
      * touch slop, before the long-press time, with nothing else having taken the gesture and no
-     * menu, folder or brief message under it.
+     * menu, folder or brief message under it. With nothing open, two such taps make a double-tap
+     * (HOME-15).
      */
     private void watchForTap(MotionEvent event) {
         switch (event.getActionMasked()) {
@@ -1541,19 +1575,57 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
                 tapping = false;
                 if (tap && frame[CURRENT] == RECENT_VIEW && frame[RECENT_CLOSE] != 0
                         && touchTarget(this, pages[RECENT_VIEW], tapX, tapY) == null) {
+                    emptyTapUp = NO_TAP;
                     nativeRecentEmptyTapped();
                     apply();
                 } else if (tap && frame[CURRENT] == APPLICATIONS && frame[EDITING] != 0
                         && frame[FOLDER] < 0 && !menuOpen()
                         && touchTarget(this, pages[APPLICATIONS], tapX, tapY) == null
                         && touchTarget(this, toastView, tapX, tapY) == null) {
+                    emptyTapUp = NO_TAP;
                     nativeAppsEmptyTapped();
                     apply();
+                } else if (tap && !auditOpen() && frame[SETUP_STEP] < 0
+                        && !onBanner(tapX, tapY)
+                        && touchTarget(this, pages[frame[CURRENT]], tapX, tapY) == null
+                        && touchTarget(this, toastView, tapX, tapY) == null) {
+                    emptyTapped(event.getEventTime());
+                } else {
+                    emptyTapUp = NO_TAP;
                 }
                 break;
             default:
+                // A second finger, or a gesture the system took away, is no tap.
                 tapping = false;
+                emptyTapUp = NO_TAP;
         }
+    }
+
+    /**
+     * A tap landed where nothing takes taps, on a home view with nothing open over it, and was
+     * lifted at {@code upTime}. With the one before it on empty space of the same view, within
+     * the system's double-tap time and distance, it makes a double-tap: the Rust app locks the
+     * screen if Double-tap to lock is on (HOME-15, ADR 0052). It goes after the second finger is
+     * lifted, so a second touch that becomes a drag or a long-press never counts, and the first
+     * tap does nothing, so no tap waits for a second.
+     */
+    private void emptyTapped(long upTime) {
+        long gap = tapTime - emptyTapUp;
+        boolean second = emptyTapUp != NO_TAP
+                && frame[CURRENT] == emptyTapView
+                && gap >= DOUBLE_TAP_MIN_MS
+                && gap <= ViewConfiguration.getDoubleTapTimeout()
+                && Math.hypot(tapX - emptyTapX, tapY - emptyTapY) <= doubleTapSlop;
+        if (second) {
+            emptyTapUp = NO_TAP;
+            nativeDoubleTap();
+            apply();
+            return;
+        }
+        emptyTapUp = upTime;
+        emptyTapX = tapX;
+        emptyTapY = tapY;
+        emptyTapView = frame[CURRENT];
     }
 
     @Override
@@ -3020,14 +3092,28 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
     }
 
     /**
-     * Settings → Home: "Home button opens" and Wrap-around (HOME-04, HOME-06), offered only while
-     * Settings works (ARCH-09).
+     * Settings → Home: "Home button opens", Wrap-around and Double-tap to lock (HOME-04, HOME-06,
+     * HOME-15), offered only while Settings works (ARCH-09). Double-tap to lock's written
+     * instructions show below it where the accessibility settings couldn't open (SRS 8.1).
      */
     private void applyHomeSettings() {
         int target = frame[HOME_TARGET];
         homeSettings.setVisibility(target >= 0 ? VISIBLE : GONE);
         homeSettings.colour(palette);
-        homeSettings.show(target, frame[WRAP_AROUND] > 0);
+        readInstructions();
+        homeSettings.show(target, frame[WRAP_AROUND] > 0, frame[DOUBLE_TAP_LOCK] > 0,
+                frame[ACCESS_INSTRUCTIONS] == AccessSettings.LOCK ? instructions : null);
+    }
+
+    /** Reads the written instructions the frame says show, when that changes (SRS 8.1). */
+    private void readInstructions() {
+        int instructed = frame[ACCESS_INSTRUCTIONS];
+        if (instructed != instructionsShown) {
+            instructionsShown = instructed;
+            instructions = instructed >= 0
+                    ? Problems.text(getResources(), nativeAccessInstructions())
+                    : null;
+        }
     }
 
     /**
@@ -3042,15 +3128,9 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
             return;
         }
         accessSettings.colour(foreground, dim, frame[ACCENT]);
-        int instructed = frame[ACCESS_INSTRUCTIONS];
-        if (instructed != instructionsShown) {
-            instructionsShown = instructed;
-            instructions = instructed >= 0
-                    ? Problems.text(getResources(), nativeAccessInstructions())
-                    : null;
-        }
+        readInstructions();
         accessSettings.show(frame[DEFAULT_HOME] > 0, frame[NOTIFICATION_ACCESS] > 0,
-                frame[USAGE_ACCESS] > 0, instructed, instructions);
+                frame[USAGE_ACCESS] > 0, frame[ACCESS_INSTRUCTIONS], instructions);
     }
 
     /**
@@ -3259,6 +3339,25 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
         } catch (IOException | Resources.NotFoundException e) {
             return "";
         }
+    }
+
+    /**
+     * Settings → Home → Double-tap to lock says first, in one plain sentence, what its
+     * accessibility service reads and does, and that the user turns it on in the system's
+     * settings (HOME-15, ONB-02, ADR 0052). Open settings goes there; the switch shows on once
+     * the user comes back with it on.
+     */
+    private void confirmLockAccess() {
+        showSettingsDialog(dialogOverSettings()
+                .setTitle(R.string.lock_access_title)
+                .setMessage(R.string.lock_access_message)
+                .setPositiveButton(R.string.lock_access_open, (shown, which) -> {
+                    String message = nativeLockAccessSettings();
+                    apply();
+                    toast(message);
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .create());
     }
 
     /**
@@ -4446,6 +4545,12 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      */
     private native boolean nativeLongPress();
 
+    /**
+     * Two taps landed on empty space of the current view, within the system's double-tap time
+     * and distance. The screen locks if Double-tap to lock is on and nothing is open (HOME-15).
+     */
+    private native void nativeDoubleTap();
+
     /** Opens the home menu without a gesture. Returns false if the current view has none. */
     private native boolean nativeOpenMenu();
 
@@ -4597,6 +4702,19 @@ final class HomeViews extends FrameLayout implements Choreographer.FrameCallback
      * show when the choice couldn't be saved.
      */
     private native String nativeWrapAround(boolean on);
+
+    /**
+     * Settings → Home → Double-tap to lock was switched on, and the user chose to go on: the
+     * system's accessibility settings open (HOME-15). Returns null, or a short message to show;
+     * where they can't open, written instructions show below the switch instead.
+     */
+    private native String nativeLockAccessSettings();
+
+    /**
+     * Settings → Home → Double-tap to lock was switched off: its service turns itself off
+     * (HOME-15). Returns null, or a short message to show when it couldn't.
+     */
+    private native String nativeLockOff();
 
     /**
      * Settings → Access → "Default home app" was tapped (HOME-01). Returns null, or a short

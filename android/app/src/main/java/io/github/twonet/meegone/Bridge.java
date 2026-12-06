@@ -168,6 +168,14 @@ final class Bridge {
      */
     private static final String EXTRA_APP_INFO = "android.appInfo";
     /**
+     * The key of the preference AOSP's Settings scrolls to and highlights as it opens, and the
+     * arguments that carry it to the screen's fragment. The accessibility screen keys each
+     * service by its component, so MeeGone's is found at once (ADR 0052). Not part of the SDK;
+     * a screen that doesn't know them opens at its top.
+     */
+    private static final String EXTRA_FRAGMENT_ARG_KEY = ":settings:fragment_args_key";
+    private static final String EXTRA_SHOW_FRAGMENT_ARGS = ":settings:show_fragment_args";
+    /**
      * The system's broadcasts about the work profile, and about the language, which changes the
      * apps' labels and their alphabetical order (L10N-04). Sent only to registered receivers.
      */
@@ -237,6 +245,9 @@ final class Bridge {
     /** Tells the Rust app that the system animation speed changed (ANIM-05, ADR 0034). */
     private final Runnable reportAnimationScaleChanged =
             () -> HomeActivity.animationScaleChanged(this.activity);
+    /** Tells the Rust app that MeeGone's accessibility service went on or off (ADR 0052). */
+    private final Runnable reportLockAccessChanged =
+            () -> HomeActivity.lockAccessChanged(this.activity);
     /** Each app's accent colour, derived from its icon (APPS-17, ADR 0011). */
     private final AppAccents accents;
     /** The resumed activity, which can start the system's screens; null while none is. */
@@ -256,6 +267,7 @@ final class Bridge {
     private boolean watchingNotifications;
     private boolean watchingUsageAccess;
     private boolean watchingAnimationScale;
+    private boolean watchingLockAccess;
 
     private Bridge(Context context) {
         this.context = context.getApplicationContext();
@@ -1674,6 +1686,111 @@ final class Bridge {
         }
         Log.w(TAG, "Couldn't open the usage-access screen");
         return Problems.USAGE_ACCESS_INSTRUCTIONS;
+    }
+
+    /**
+     * Starts telling the Rust app when MeeGone's accessibility service is connected or
+     * disconnected, as when the user turns Double-tap to lock on or off in the system's settings
+     * (HOME-15, ADR 0052). Called once the home has started; until then, a service the system
+     * binds before any home exists tells nobody, and the home asks as it starts.
+     */
+    void watchLockAccess() {
+        watchingLockAccess = true;
+    }
+
+    /**
+     * MeeGone's accessibility service was connected or disconnected. Reported once per burst, on
+     * the main thread, once the home is watching. Called by {@link ScreenLock} on the main
+     * thread.
+     */
+    static void lockAccessChanged() {
+        Bridge bridge;
+        synchronized (Bridge.class) {
+            bridge = instance;
+        }
+        if (bridge == null || !bridge.watchingLockAccess) {
+            return;
+        }
+        bridge.main.removeCallbacks(bridge.reportLockAccessChanged);
+        bridge.main.post(bridge.reportLockAccessChanged);
+    }
+
+    /**
+     * Whether the user has MeeGone's accessibility service on, so Double-tap to lock is on
+     * (HOME-15, ADR 0052): the system has it connected. Called from Rust on the main thread.
+     */
+    boolean lockAccess() {
+        boolean on = ScreenLock.connected() != null;
+        Log.i(TAG, "Double-tap to lock: " + on);
+        return on;
+    }
+
+    /**
+     * Opens the system's accessibility settings, where the user turns MeeGone's service on
+     * (HOME-15). Android has no public screen for one service, so the list opens, at MeeGone's
+     * entry where the system's Settings can say so. Returns null, or a {@link Problems} code if
+     * it doesn't open. Called from Rust.
+     */
+    String openLockAccess() {
+        Activity current = activity;
+        Context from = current != null ? current : context;
+        String service = new ComponentName(context, ScreenLock.class).flattenToString();
+        Bundle highlight = new Bundle();
+        highlight.putString(EXTRA_FRAGMENT_ARG_KEY, service);
+        Intent screen = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .putExtra(EXTRA_FRAGMENT_ARG_KEY, service)
+                .putExtra(EXTRA_SHOW_FRAGMENT_ARGS, highlight)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            from.startActivity(screen);
+            return null;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Log.w(TAG, "Couldn't open the accessibility settings");
+            return Problems.LOCK_ACCESS_INSTRUCTIONS;
+        }
+    }
+
+    /**
+     * Turns MeeGone's accessibility service off, as Double-tap to lock is switched off (HOME-15,
+     * SET-03): it asks the system to turn it off, as if the user had in its settings. Returns
+     * whether it is off now, as it is already while the system hasn't it connected. Called from
+     * Rust on the main thread.
+     */
+    boolean turnOffLockAccess() {
+        ScreenLock service = ScreenLock.connected();
+        if (service == null) {
+            return true;
+        }
+        try {
+            service.turnOff();
+            Log.i(TAG, "Turned Double-tap to lock off");
+            return true;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Couldn't turn Double-tap to lock off: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /**
+     * Locks the screen as the power button does, through MeeGone's accessibility service
+     * (HOME-15, SEC-05). Returns null, {@link Problems#ACCESS_DENIED} while the service is off,
+     * or {@link Problems#SYSTEM_FAILED} if the system refused. Called from Rust on the main
+     * thread.
+     */
+    String lockNow() {
+        ScreenLock service = ScreenLock.connected();
+        if (service == null) {
+            return Problems.ACCESS_DENIED;
+        }
+        try {
+            if (service.lock()) {
+                return null;
+            }
+            Log.w(TAG, "The system didn't lock the screen");
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Couldn't lock the screen: " + e.getClass().getSimpleName());
+        }
+        return Problems.SYSTEM_FAILED;
     }
 
     /**

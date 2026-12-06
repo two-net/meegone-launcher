@@ -27,8 +27,8 @@ The store listing is in `fastlane/metadata/android/`, in the layout F-Droid read
   - the release APK is 15 MB or less (PERF-08).
 - [ ] `cargo test -p arch-check`, `cargo test --workspace` and the APK job also check the security and privacy rules (#41, ADR 0042):
   - the release APK asks for exactly the permissions SRS 8.1 lists, and nothing else (SEC-03);
-  - other apps can reach only the home entry, the settings entry and the notification listener, each by its own intent filters (SEC-04);
-  - no component is an accessibility service or a device administrator, or shows over the lock screen (SEC-03, SEC-05);
+  - other apps can reach only the home entry, the settings entry, the notification listener and Double-tap to lock's accessibility service, each by its own intent filters (SEC-04);
+  - no component is a device administrator or shows over the lock screen, and the one accessibility service, `ScreenLock`, asks for no events, window content, keys or gestures (SEC-03, SEC-05, ADR 0052);
   - every connection is HTTPS with the system's certificates, with no exception for a domain or a debug build (SEC-01);
   - the release APK isn't debuggable, test-only or profileable, and holds none of the debug build's classes (SEC-06);
   - the shipped Java has no web view, links in text or device identifiers, connects only from the bridge, and logs no exception (SEC-02, PRIV-01, PRIV-02, PRIV-03);
@@ -61,6 +61,7 @@ The store listing is in `fastlane/metadata/android/`, in the layout F-Droid read
   - on a device with few apps beyond the system's own;
   - with notifications made up for the purpose, never anyone's real messages.
 - [ ] The store's privacy-policy field links to the same notice as About. Google Play asks for one from apps with notification or usage access.
+- [ ] Google Play's accessibility declaration is filled in for this release (ADR 0052). In the Play Console's App content → Sensitive app permissions → Accessibility API: Double-tap to lock is the one use; it isn't a tool for people with disabilities (`isAccessibilityTool` is false); the service receives no events, reads no window content and only locks the screen with `GLOBAL_ACTION_LOCK_SCREEN`; it is off until the user turns it on, after Settings → Home says so in the app. Attach a short video of the dialog, turning the service on and a double-tap locking.
 
 ## On a device, with the release build
 
@@ -81,6 +82,12 @@ The store listing is in `fastlane/metadata/android/`, in the layout F-Droid read
     - In edit mode, Ctrl with the arrows moves an app, and the app's menu makes a folder.
     - The ring shows wherever the focus is, and Meta+/ lists the keys.
   - **With Switch Access** (Universal Switch on Samsung): every element and each view's element can be reached and acted on.
+- [ ] Double-tap to lock, on a device with a PIN and a fingerprint or face (HOME-15, AC-23, ADR 0052):
+  - Settings → Home → Double-tap to lock shows the dialog; Open settings opens the system's accessibility settings, and the switch shows on once MeeGone Double-tap to lock is turned on there;
+  - a double-tap on empty space in Events, Applications and Recent locks the device, and the fingerprint or face unlocks it;
+  - with the home menu, a folder, search, edit mode or close mode open, a double-tap does nothing, and a tap then a swipe never locks;
+  - switching it off turns the service off in the system's settings, and turning it off there shows the switch off;
+  - with TalkBack on, its own double-tap to activate never locks.
 - [ ] With Accessibility → Remove animations on, the same tasks and every screen are instant, or fades of 100 ms or less, and nothing is missing (AC-18, A11Y-07).
 - [ ] With the device in Arabic or Hebrew (L10N-02, ADR 0040):
   - Recent is on Applications' left and Events on its right, and a swipe to the right goes from Applications to Recent.

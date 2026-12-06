@@ -24,6 +24,9 @@ final class AccessSettings extends LinearLayout {
     static final int DEFAULT_HOME = 0;
     static final int NOTIFICATIONS = 1;
     static final int USAGE = 2;
+    /** Double-tap to lock's accessibility service, which Settings → Home shows (ADR 0052). */
+    static final int LOCK = 3;
+    /** The items this group shows. */
     private static final int ITEMS = 3;
     private static final int[] TITLES = {
         R.string.access_default_home, R.string.access_notifications, R.string.access_usage,

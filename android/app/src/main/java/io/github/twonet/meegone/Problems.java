@@ -35,6 +35,7 @@ final class Problems {
     static final String NOTIFICATION_ACCESS_INSTRUCTIONS = "notification_access_instructions";
     static final String USAGE_ACCESS_INSTRUCTIONS = "usage_access_instructions";
     static final String WALLPAPER_SETTINGS_INSTRUCTIONS = "wallpaper_settings_instructions";
+    static final String LOCK_ACCESS_INSTRUCTIONS = "lock_access_instructions";
     static final String NO_CONNECTION = "no_connection";
     static final String TOO_MANY_REDIRECTS = "too_many_redirects";
     static final String CONNECTION_INSECURE = "connection_insecure";
@@ -116,6 +117,8 @@ final class Problems {
                 return R.string.problem_usage_access_instructions;
             case WALLPAPER_SETTINGS_INSTRUCTIONS:
                 return R.string.problem_wallpaper_settings_instructions;
+            case LOCK_ACCESS_INSTRUCTIONS:
+                return R.string.problem_lock_access_instructions;
             case NO_CONNECTION:
                 return R.string.problem_no_connection;
             case TOO_MANY_REDIRECTS:

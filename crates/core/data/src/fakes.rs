@@ -733,6 +733,13 @@ pub struct FakeSystem {
     pub browser: Mutex<bool>,
     pub opened_urls: Mutex<Vec<String>>,
     pub web_searches: Mutex<Vec<String>>,
+    /// Whether MeeGone's accessibility service is on: missing unless set (HOME-15). Opening its
+    /// settings doesn't turn it on, as the user does that in the system's screen; turning it off
+    /// does.
+    pub lock_access: Mutex<Access>,
+    pub lock_settings_opened: Mutex<u32>,
+    /// How many times the screen was locked (HOME-15).
+    pub locks: Mutex<u32>,
     pub error: Mutex<Option<DataError>>,
 }
 
@@ -757,6 +764,9 @@ impl Default for FakeSystem {
             browser: Mutex::new(true),
             opened_urls: Mutex::default(),
             web_searches: Mutex::default(),
+            lock_access: Mutex::default(),
+            lock_settings_opened: Mutex::default(),
+            locks: Mutex::default(),
             error: Mutex::default(),
         }
     }
@@ -885,6 +895,31 @@ impl SystemConfigAdapter for FakeSystem {
     fn web_search(&self, query: &str) -> Result<(), DataError> {
         self.check_browser()?;
         record(&self.web_searches, query.to_owned());
+        Ok(())
+    }
+
+    fn lock_access(&self) -> Access {
+        *self.lock_access.lock().unwrap()
+    }
+
+    fn open_lock_access_settings(&self) -> Result<(), DataError> {
+        check(&self.error)?;
+        *self.lock_settings_opened.lock().unwrap() += 1;
+        Ok(())
+    }
+
+    fn turn_off_lock_access(&self) -> Result<(), DataError> {
+        check(&self.error)?;
+        *self.lock_access.lock().unwrap() = Access::Missing;
+        Ok(())
+    }
+
+    fn lock_now(&self) -> Result<(), DataError> {
+        check(&self.error)?;
+        if self.lock_access() != Access::Granted {
+            return Err(DataError::AccessDenied);
+        }
+        *self.locks.lock().unwrap() += 1;
         Ok(())
     }
 }
