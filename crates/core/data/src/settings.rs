@@ -86,11 +86,12 @@ pub enum HomeTarget {
     Applications,
 }
 
-/// Columns in Recent (REC-05).
+/// Columns in Recent (REC-05): bigger cards, 2×2 on a phone, by default (#46, ADR 0050), or more
+/// cards, 3×3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RecentDensity {
-    #[default]
     ThreeColumns,
+    #[default]
     TwoColumns,
 }
 
@@ -406,7 +407,8 @@ mod tests {
         }
     }
 
-    /// Settings with no default left in place.
+    /// Settings with no default left in place, but Recent's density: the fixtures saved two
+    /// columns, the default since #46 (ADR 0050). `every_choice_is_saved_by_name` loads both.
     fn sample() -> Settings {
         Settings {
             theme: ThemeChoice::Dark,
@@ -456,6 +458,7 @@ mod tests {
         assert_eq!(settings.theme, ThemeChoice::System); // THEME-01
         assert!(settings.wrap_around); // HOME-04
         assert!(!settings.image.enabled); // WALL-02
+        assert_eq!(settings.recent_density, RecentDensity::TwoColumns); // REC-05, #46
         assert_eq!(settings.recent_window, RecentWindow::TwentyFourHours); // REC-03, REC-11
         assert_eq!(settings.setup_install_ms, None); // ONB-01: setup runs
     }

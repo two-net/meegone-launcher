@@ -4315,7 +4315,8 @@ fn rec02_without_usage_access_recent_explains_and_allow_opens_the_access_screen(
 
 #[test]
 fn rec03_given_twenty_apps_used_then_the_eighteen_newest_show_newest_first() {
-    // Issue #22: REC-03. Three columns, filling rows left to right from the top left.
+    // Issue #22: REC-03. Rows filled left to right from the top left, two columns by default
+    // (issue #46).
     let fakes = Fakes::after_setup();
     let packages: Vec<String> = (0..20).map(|i| format!("app{i:02}")).collect();
     *fakes.apps.apps.lock().unwrap() = packages.iter().map(|p| app(p, p)).collect();
@@ -4330,7 +4331,7 @@ fn rec03_given_twenty_apps_used_then_the_eighteen_newest_show_newest_first() {
     launcher.dispatch(ShellIntent::Swipe(Direction::Next));
 
     let (_, cards) = recent_cards(&mut launcher);
-    assert_eq!(launcher.frame().recent.unwrap().columns, 3);
+    assert_eq!(launcher.frame().recent.unwrap().columns, 2);
     assert_eq!(cards.len(), 18);
     assert_eq!(cards[0], ("app00".to_owned(), Age::JustNow));
     assert_eq!(cards[17], ("app17".to_owned(), Age::Minutes(17)));
@@ -4571,43 +4572,44 @@ fn pinch(launcher: &mut Launcher, clock: &mut u64, from: f64, to: f64) -> u16 {
 }
 
 #[test]
-fn ac13_given_recent_with_six_apps_pinching_in_shows_two_columns_after_a_restart() {
-    // Issue #23: REC-05. Spreading the fingers zooms in, to bigger cards.
+fn ac13_given_recent_with_six_apps_pinching_out_shows_three_columns_after_a_restart() {
+    // Issues #23 and #46: REC-05. Two columns by default; bringing the fingers together zooms
+    // out, to more cards.
     let fakes = Fakes::after_setup();
     let (mut launcher, mut clock) = six_on_recent(&fakes);
     let recent = launcher.frame().recent.expect("Recent works");
-    assert_eq!((recent.columns, recent.rows_per_screen), (3, 3));
+    assert_eq!((recent.columns, recent.rows_per_screen), (2, 2));
     assert_eq!(recent_cards(&mut launcher).1.len(), 6);
 
-    pinch(&mut launcher, &mut clock, 300.0, 600.0);
+    pinch(&mut launcher, &mut clock, 600.0, 300.0);
     come_to_rest(&mut launcher, &mut clock);
 
     let recent = launcher.frame().recent.expect("Recent works");
-    assert_eq!((recent.columns, recent.rows_per_screen), (2, 2));
+    assert_eq!((recent.columns, recent.rows_per_screen), (3, 3));
     assert_eq!(launcher.shell().state().current, HomeView::Recent);
 
     let mut restarted = Launcher::start(fakes.platform());
     restarted.dispatch(ShellIntent::Layout(phone()));
     restarted.dispatch(ShellIntent::Swipe(Direction::Next));
     let recent = restarted.frame().recent.expect("Recent works");
-    assert_eq!((recent.columns, recent.rows_per_screen), (2, 2));
+    assert_eq!((recent.columns, recent.rows_per_screen), (3, 3));
 }
 
 #[test]
-fn rec05_pinching_the_other_way_shows_more_cards_again() {
-    // Issue #23: REC-05.
+fn rec05_pinching_the_other_way_shows_bigger_cards_again() {
+    // Issue #23: REC-05. Spreading the fingers zooms in, to bigger cards.
     let fakes = Fakes::after_setup();
     let (mut launcher, mut clock) = six_on_recent(&fakes);
-    pinch(&mut launcher, &mut clock, 300.0, 600.0);
-    come_to_rest(&mut launcher, &mut clock);
-
     pinch(&mut launcher, &mut clock, 600.0, 300.0);
     come_to_rest(&mut launcher, &mut clock);
 
-    assert_eq!(launcher.frame().recent.expect("Recent works").columns, 3);
+    pinch(&mut launcher, &mut clock, 300.0, 600.0);
+    come_to_rest(&mut launcher, &mut clock);
+
+    assert_eq!(launcher.frame().recent.expect("Recent works").columns, 2);
     assert_eq!(
         launcher.shell().recent().state().density,
-        RecentDensity::ThreeColumns
+        RecentDensity::TwoColumns
     );
 }
 
@@ -4617,12 +4619,12 @@ fn rec05_a_tablet_adds_columns_to_both_densities() {
     let fakes = Fakes::after_setup();
     let (mut launcher, mut clock) = six_on_recent(&fakes);
     launcher.view().recent().laid_out(1_248.0 * 2.0, 2.0);
-    assert_eq!(launcher.frame().recent.expect("Recent works").columns, 8);
+    assert_eq!(launcher.frame().recent.expect("Recent works").columns, 5);
 
-    pinch(&mut launcher, &mut clock, 300.0, 600.0);
+    pinch(&mut launcher, &mut clock, 600.0, 300.0);
     come_to_rest(&mut launcher, &mut clock);
 
-    assert_eq!(launcher.frame().recent.expect("Recent works").columns, 5);
+    assert_eq!(launcher.frame().recent.expect("Recent works").columns, 8);
 }
 
 #[test]
@@ -4631,8 +4633,8 @@ fn anim17_the_cards_scale_with_the_fingers_then_reflow_in_about_300_ms() {
     let fakes = Fakes::after_setup();
     let (mut launcher, mut clock) = six_on_recent(&fakes);
 
-    let scale = pinch(&mut launcher, &mut clock, 300.0, 420.0);
-    assert_eq!(scale, 14_000);
+    let scale = pinch(&mut launcher, &mut clock, 400.0, 300.0);
+    assert_eq!(scale, 7_500);
     assert_eq!(launcher.frame().pages[2], 0, "Recent stays put");
 
     let recent = launcher.frame().recent.expect("Recent works");
@@ -4646,7 +4648,7 @@ fn anim17_the_cards_scale_with_the_fingers_then_reflow_in_about_300_ms() {
         clock - start
     );
     let recent = launcher.frame().recent.expect("Recent works");
-    assert_eq!((recent.columns, recent.reflow_progress), (2, 10_000));
+    assert_eq!((recent.columns, recent.reflow_progress), (3, 10_000));
 }
 
 #[test]
@@ -4660,16 +4662,16 @@ fn a11y05_a_screen_reader_switches_recent_between_more_and_bigger_cards() {
     launcher
         .view()
         .recent()
-        .density_chosen(RecentDensity::TwoColumns);
+        .density_chosen(RecentDensity::ThreeColumns);
     let recent = launcher.frame().recent.expect("Recent works");
-    assert_eq!((recent.columns, recent.rows_per_screen), (2, 2));
+    assert_eq!((recent.columns, recent.rows_per_screen), (3, 3));
     assert!(launcher.frame().animating, "the cards reflow");
 
     launcher
         .view()
         .recent()
-        .density_chosen(RecentDensity::ThreeColumns);
-    assert_eq!(launcher.frame().recent.expect("Recent works").columns, 3);
+        .density_chosen(RecentDensity::TwoColumns);
+    assert_eq!(launcher.frame().recent.expect("Recent works").columns, 2);
 
     // Not on another view.
     launcher.dispatch(ShellIntent::Swipe(Direction::Previous));
@@ -4830,7 +4832,8 @@ fn rec08_clear_all_reports_all() {
 
 #[test]
 fn anim18_clear_all_collapses_the_cards_within_400_ms() {
-    // Issue #24: ANIM-18. Six cards in two rows: the second starts 220 ms after the first.
+    // Issue #24: ANIM-18. Six cards in three rows, two columns by default (issue #46): the last
+    // starts 220 ms after the first, and the middle one halfway between.
     let fakes = Fakes::after_setup();
     let (mut launcher, mut clock) = six_on_recent(&fakes);
     long_press(&mut launcher, &mut clock, 540.0, 1200.0);
@@ -4840,11 +4843,13 @@ fn anim18_clear_all_collapses_the_cards_within_400_ms() {
     launcher.view().recent().clear_all_tapped();
     let start = clock;
     let recent = recent_frame(&mut launcher);
-    assert_eq!(recent.leave[..3], [0, 0, 10_000]);
+    assert_eq!(recent.leave[..4], [0, 0, 0, 10_000]);
     wait(&mut launcher, &mut clock, 160);
     let recent = recent_frame(&mut launcher);
     assert!(
-        recent.leave[0] > 5_000 && recent.leave[1] == 0,
+        recent.leave[0] > 5_000
+            && (1..recent.leave[0]).contains(&recent.leave[1])
+            && recent.leave[2] == 0,
         "{:?}",
         recent.leave
     );
@@ -5030,12 +5035,12 @@ fn ac18_with_animations_removed_lists_change_and_recent_reflows_at_once() {
     assert_eq!(events_list(&mut launcher).1.len(), 1);
     assert!(at_rest(&mut launcher));
 
-    // Recent's cards reflow to bigger ones at once after a pinch (ANIM-17).
+    // Recent's cards reflow to more cards at once after a pinch (ANIM-17).
     let fakes = animations_removed();
     let (mut launcher, mut clock) = six_on_recent(&fakes);
-    pinch(&mut launcher, &mut clock, 300.0, 420.0);
+    pinch(&mut launcher, &mut clock, 400.0, 300.0);
     let recent = launcher.frame().recent.expect("Recent works");
-    assert_eq!((recent.columns, recent.reflow_progress), (2, 10_000));
+    assert_eq!((recent.columns, recent.reflow_progress), (3, 10_000));
     assert!(at_rest(&mut launcher));
 }
 

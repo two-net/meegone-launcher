@@ -1,11 +1,12 @@
 # MeeGone Launcher — Software Requirements Specification
 
-**Version** 0.2 (draft for review) · **Date** 2026-12-04 · **Status** Draft
+**Version** 0.3 (draft for review) · **Date** 2026-12-06 · **Status** Draft
 
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-11-15 | First draft |
 | 0.2 | 2026-12-04 | The design reference's visual language and motion (ADR 0045): sections 5.2 and 5.3, HOME-09, ANIM-11, ANIM-24, ANIM-25 to ANIM-32. EVT-14, APPS-14, FOLD-03 and FOLD-07 as built (ADR 0046, ADR 0047). The N9's squircle for every icon (ADR 0048): APPS-15 and section 5.2. |
+| 0.3 | 2026-12-06 | Recent shows two columns, 2×2, by default, which settles Q3 (#46, ADR 0050): REC-05 and AC-13. |
 
 ## Contents
 
@@ -295,7 +296,7 @@ Swipe-to-dismiss is deliberately not used in Events or Recent, because horizonta
 | REC-02 | Without usage access, a card shall explain what Recent shows and offer a button to the system's usage-access screen. No placeholder data is shown. | Must |
 | REC-03 | With access, Recent shall show up to 18 launchable apps used in the last 24 hours, most recent first, filling rows left to right and top to bottom (newest top-left). MeeGone itself and hidden apps are left out. N9: newest at top-left, reordered on every switch. | Must |
 | REC-04 | Each card shall be a rounded rectangle with roughly the screen's proportions, filled with the app's accent colour, with the app icon large and centred, the label below and the time since last use. | Must (time: Should) |
-| REC-05 | The grid shall have three columns by default (3×3 per screen on a typical phone). Pinching in switches to two columns (2×2) and pinching out switches back. The choice persists. On large screens both layouts add columns so cards keep a similar size. N9: 3×3 and 2×2 by pinch. | Must |
+| REC-05 | The grid shall have two columns by default (2×2 per screen on a typical phone). Pinching out switches to three columns (3×3) and pinching in switches back. The choice persists. On large screens both layouts add columns so cards keep a similar size. N9: 3×3 and 2×2 by pinch. | Must |
 | REC-06 | Tapping a card shall bring that app to the front, resuming it if the system kept it, with a transition that grows from the card. | Must |
 | REC-07 | Long-press anywhere on the grid shall enter close mode: a ✕ on every card and a "Clear all" button. Tapping empty space, Back or Home leaves close mode. N9: long-press showed ✕ and "Close all". | Must |
 | REC-08 | ✕ and Clear all shall remove cards from Recent only. A removed app comes back when it is next used. The confirmation reads "Removed from Recent". | Must |
@@ -780,7 +781,7 @@ sequenceDiagram
 | AC-10 | **Given** any layout, **when** a new app is installed, **then** its icon appears at the end of the grid. | APPS-06 |
 | AC-11 | **Given** notification access is off, **when** Events shows, **then** the explainer card appears; after the user grants access and returns, notifications appear within 1 s. | EVT-03, EVT-04 |
 | AC-12 | **Given** clearable and ongoing notifications, **when** the user taps Clear, **then** every clearable one disappears and ongoing ones are untouched. | EVT-05, EVT-07 |
-| AC-13 | **Given** Recent with six apps, **when** the user pinches in, **then** the grid changes from three columns to two and stays that way after a restart. | REC-05 |
+| AC-13 | **Given** Recent with six apps, **when** the user pinches out, **then** the grid changes from two columns to three and stays that way after a restart. | REC-05 |
 | AC-14 | **Given** Recent, **when** the user long-presses and taps Clear all, **then** every card disappears, no app process is stopped, and each app returns to Recent when it is next used. | REC-07, REC-08 |
 | AC-15 | **Given** the daily image is on and Wi-Fi is available, **when** a new image is published, **then** the lock screen shows it after that day's checks, and the details screen shows its title and attribution. | WALL-01, WALL-03, WALL-15 |
 | AC-16 | **Given** no connection, **when** the daily check runs, **then** the lock-screen wallpaper is unchanged, Settings says it will try again, and no more than 6 attempts are made that day. | WALL-08, WALL-16, REL-04 |
@@ -814,7 +815,7 @@ sequenceDiagram
 |---|---|---|
 | Q1 | Is "MeeGone" safe to use as a product name, given that it plays on "MeeGo"? | Product, legal |
 | Q2 | Do the image source's terms allow automated daily download and use as a device wallpaper in a distributed app? What form of attribution is required? | Legal |
-| Q3 | Should Recent default to 3×3 or 2×2? To be settled in user testing. | Design |
+| Q3 | Should Recent default to 3×3 or 2×2? Settled in #46: 2×2 (REC-05, ADR 0050). | Design |
 | Q4 | Should Events show a compact "Now playing" card for media? | Product |
 | Q5 | Which phone model is the reference device? | Engineering |
 | Q6 | Should the daily image be offered, dimmed, as an optional home background? | Product, design |

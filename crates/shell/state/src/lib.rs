@@ -3920,32 +3920,33 @@ mod tests {
     }
 
     #[test]
-    fn spreading_two_fingers_on_recent_shows_bigger_cards_and_saves_them() {
-        // REC-05, ANIM-17
+    fn bringing_two_fingers_together_on_recent_shows_more_cards_and_saves_them() {
+        // REC-05, ANIM-17: from bigger cards, the default (#46).
         let fakes = Fakes::after_setup();
         let mut shell = on_recent(&fakes);
+        assert_eq!(shell.recent().state().density, RecentDensity::TwoColumns);
         assert!(shell.state().density_offered);
         let reflow = shell.state().pinch.reflow;
 
-        pinch(&mut shell, 450.0);
+        pinch(&mut shell, 200.0);
 
-        assert_eq!(shell.recent().state().density, RecentDensity::TwoColumns);
-        assert_eq!(shell.recent().state().columns(), 2);
+        assert_eq!(shell.recent().state().density, RecentDensity::ThreeColumns);
+        assert_eq!(shell.recent().state().columns(), 3);
         assert_ne!(shell.state().pinch.reflow, reflow);
         assert!(shell.state().pinch.animating, "the cards reflow");
         let restarted = HomeShell::compose(fakes.platform());
         assert_eq!(
             restarted.recent().state().density,
-            RecentDensity::TwoColumns
+            RecentDensity::ThreeColumns
         );
         assert!(
             !restarted.state().pinch.animating,
             "nothing reflows at start"
         );
 
-        // Bringing the fingers together shows more cards again.
-        pinch(&mut shell, 200.0);
-        assert_eq!(shell.recent().state().density, RecentDensity::ThreeColumns);
+        // Spreading the fingers shows bigger cards again.
+        pinch(&mut shell, 450.0);
+        assert_eq!(shell.recent().state().density, RecentDensity::TwoColumns);
     }
 
     #[test]
@@ -3955,9 +3956,9 @@ mod tests {
         let mut shell = on_recent(&fakes);
         let writes = fakes.storage.writes.lock().unwrap().len();
 
-        pinch(&mut shell, 320.0);
+        pinch(&mut shell, 290.0);
 
-        assert_eq!(shell.recent().state().density, RecentDensity::ThreeColumns);
+        assert_eq!(shell.recent().state().density, RecentDensity::TwoColumns);
         assert!(shell.state().pinch.animating);
         assert_eq!(
             fakes.storage.writes.lock().unwrap().len(),
@@ -3980,15 +3981,15 @@ mod tests {
         fingers(&mut shell, PinchKind::Start, 300.0, 2_010);
         assert!(shell.state().pinch.holding);
 
-        // The first finger moves far sideways as the two spread.
+        // The first finger moves far sideways as the two come together.
         touch_recent(&mut shell, PointerKind::Move, 100.0, 2_020);
-        fingers(&mut shell, PinchKind::Move, 390.0, 2_020);
-        assert!((shell.state().pinch.scale - 1.3).abs() < 1e-9);
+        fingers(&mut shell, PinchKind::Move, 240.0, 2_020);
+        assert!((shell.state().pinch.scale - 0.8).abs() < 1e-9);
         assert!(!shell.state().carousel.dragging);
         assert_eq!(shell.state().carousel.offset, 0.0);
 
         // The finger left after the pinch moves no view either.
-        fingers(&mut shell, PinchKind::End, 390.0, 2_030);
+        fingers(&mut shell, PinchKind::End, 240.0, 2_030);
         touch_recent(&mut shell, PointerKind::Move, 900.0, 2_040);
         touch_recent(&mut shell, PointerKind::Up, 900.0, 2_050);
         assert_eq!(shell.state().current, HomeView::Recent);
@@ -4044,7 +4045,7 @@ mod tests {
         shell.dispatch(ShellIntent::UsageAccessChanged);
         assert!(!shell.state().density_offered);
         assert!(!starts(&mut shell));
-        assert_eq!(shell.recent().state().density, RecentDensity::ThreeColumns);
+        assert_eq!(shell.recent().state().density, RecentDensity::TwoColumns);
     }
 
     #[test]
@@ -4068,12 +4069,12 @@ mod tests {
         let mut shell = on_recent(&fakes);
         touch_recent(&mut shell, PointerKind::Down, 350.0, 2_000);
         fingers(&mut shell, PinchKind::Start, 300.0, 2_010);
-        fingers(&mut shell, PinchKind::Move, 600.0, 2_020);
+        fingers(&mut shell, PinchKind::Move, 150.0, 2_020);
 
         shell.dispatch(ShellIntent::Home);
-        fingers(&mut shell, PinchKind::End, 600.0, 2_030);
+        fingers(&mut shell, PinchKind::End, 150.0, 2_030);
 
-        assert_eq!(shell.recent().state().density, RecentDensity::ThreeColumns);
+        assert_eq!(shell.recent().state().density, RecentDensity::TwoColumns);
         assert_eq!(shell.state().pinch.scale, 1.0);
     }
 
@@ -4108,10 +4109,10 @@ mod tests {
         let reflow = shell.state().pinch.reflow;
 
         shell.dispatch(ShellIntent::Recent(RecentIntent::SetDensity(
-            RecentDensity::TwoColumns,
+            RecentDensity::ThreeColumns,
         )));
 
-        assert_eq!(shell.recent().state().columns(), 2);
+        assert_eq!(shell.recent().state().columns(), 3);
         assert_ne!(shell.state().pinch.reflow, reflow);
         assert!(shell.state().pinch.animating);
     }
@@ -4355,7 +4356,7 @@ mod tests {
 
     #[test]
     fn clear_all_collapses_the_cards_row_by_row() {
-        // REC-08, ANIM-18, AC-14: seven cards, three rows of three.
+        // REC-08, ANIM-18, AC-14: seven cards, four rows of two.
         let fakes = Fakes::after_setup();
         let packages = ["a", "b", "c", "d", "e", "f", "g"];
         *fakes.usage.access.lock().unwrap() = Access::Granted;
@@ -4376,8 +4377,8 @@ mod tests {
         assert!(recent_labels(&shell).is_empty());
         assert!(!state.close.on, "nothing is left to remove");
         assert!(state.recent_change.animating);
-        assert_eq!(state.recent_change.leave[..3], [0.0; 3]);
-        assert_eq!(state.recent_change.leave[3], 1.0, "only three rows");
+        assert_eq!(state.recent_change.leave[..4], [0.0; 4]);
+        assert_eq!(state.recent_change.leave[4], 1.0, "only four rows");
         assert_eq!(state.pinch.reflow, reflow, "no card is left to move");
         // Within 400 ms.
         for frame in 0..=50 {

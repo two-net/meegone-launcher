@@ -223,20 +223,20 @@ fn a_tap_on_cards_that_changed_since_they_were_drawn_does_nothing() {
 
 #[test]
 fn the_columns_follow_the_density() {
-    // REC-05
+    // REC-05: two columns by default (#46).
     let (mut view, _) = view();
     let mut recent = mail_and_maps();
-    assert_eq!(view.columns(), 3);
-
-    recent.density = RecentDensity::TwoColumns;
-    let revision = view.show_cards(&recent, &LIGHT);
     assert_eq!(view.columns(), 2);
 
     recent.density = RecentDensity::ThreeColumns;
-    assert_eq!(view.show_cards(&recent, &LIGHT), revision);
+    let revision = view.show_cards(&recent, &LIGHT);
     assert_eq!(view.columns(), 3);
-    assert_eq!(view.density(), RecentDensity::ThreeColumns);
-    assert_eq!(view.rows_per_screen(), 3);
+
+    recent.density = RecentDensity::TwoColumns;
+    assert_eq!(view.show_cards(&recent, &LIGHT), revision);
+    assert_eq!(view.columns(), 2);
+    assert_eq!(view.density(), RecentDensity::TwoColumns);
+    assert_eq!(view.rows_per_screen(), 2);
 }
 
 #[test]
@@ -247,12 +247,12 @@ fn a_large_screen_adds_columns_to_both_densities() {
     recent.width_dp = 1_000.0;
 
     view.show_cards(&recent, &LIGHT);
-    assert_eq!(view.columns(), 6);
-
-    recent.density = RecentDensity::TwoColumns;
-    view.show_cards(&recent, &LIGHT);
     assert_eq!(view.columns(), 4);
-    assert_eq!(view.rows_per_screen(), 2);
+
+    recent.density = RecentDensity::ThreeColumns;
+    view.show_cards(&recent, &LIGHT);
+    assert_eq!(view.columns(), 6);
+    assert_eq!(view.rows_per_screen(), 3);
 }
 
 #[test]
@@ -274,11 +274,11 @@ fn a_screen_reader_chooses_the_density_without_a_pinch() {
     // A11Y-05
     let (view, sent) = view();
 
-    view.density_chosen(RecentDensity::TwoColumns);
+    view.density_chosen(RecentDensity::ThreeColumns);
 
     assert!(matches!(
         sent.borrow()[..],
-        [RecentIntent::SetDensity(RecentDensity::TwoColumns)]
+        [RecentIntent::SetDensity(RecentDensity::ThreeColumns)]
     ));
 }
 

@@ -34,8 +34,8 @@ const DAY_MS: u64 = 24 * HOUR_MS;
 /// can show, three days (REC-11), holds no use from before it, so it hides nothing (PRIV-03).
 pub const REMOVALS_KEPT_MS: u64 = 3 * DAY_MS;
 
-/// How many cards each row holds on a phone with `density`: three, or two for bigger cards. It is
-/// also how many rows of cards one phone screen shows (REC-05: 3×3 or 2×2).
+/// How many cards each row holds on a phone with `density`: two for bigger cards, the default, or
+/// three. It is also how many rows of cards one phone screen shows (REC-05: 2×2 or 3×3).
 pub fn phone_columns(density: RecentDensity) -> u8 {
     match density {
         RecentDensity::ThreeColumns => 3,
@@ -801,7 +801,7 @@ mod tests {
 
     #[test]
     fn a_phone_shows_three_columns_or_two() {
-        // REC-05: 3×3 by default, 2×2 after a pinch, on any phone's cards area.
+        // REC-05: 2×2 by default, 3×3 after a pinch, on any phone's cards area.
         for tenths in 2_880..=5_040 {
             let width = f64::from(tenths) / 10.0;
             assert_eq!(
@@ -850,26 +850,26 @@ mod tests {
     fn the_columns_follow_the_layout() {
         // REC-05
         let (_, _, mut holder) = setup(vec![]);
-        assert_eq!(holder.state().columns(), 3);
+        assert_eq!(holder.state().columns(), 2);
 
         holder.handle(RecentIntent::Layout { width_dp: 1_000.0 });
-        assert_eq!(holder.state().columns(), 6);
-        assert_eq!(holder.state().columns_of(RecentDensity::TwoColumns), 4);
+        assert_eq!(holder.state().columns(), 4);
+        assert_eq!(holder.state().columns_of(RecentDensity::ThreeColumns), 6);
 
         holder.handle(RecentIntent::Layout { width_dp: f64::NAN });
-        assert_eq!(holder.state().columns(), 3);
+        assert_eq!(holder.state().columns(), 2);
     }
 
     #[test]
     fn the_density_chosen_stays_after_a_restart() {
-        // REC-05
+        // REC-05: two columns by default (#46), three after a pinch.
         let (fakes, _, mut holder) = setup(vec![used("mail", 1)]);
         holder.handle(RecentIntent::Refresh);
-        assert_eq!(holder.state().density, RecentDensity::ThreeColumns);
-
-        holder.handle(RecentIntent::SetDensity(RecentDensity::TwoColumns));
         assert_eq!(holder.state().density, RecentDensity::TwoColumns);
-        assert_eq!(holder.state().columns(), 2);
+
+        holder.handle(RecentIntent::SetDensity(RecentDensity::ThreeColumns));
+        assert_eq!(holder.state().density, RecentDensity::ThreeColumns);
+        assert_eq!(holder.state().columns(), 3);
         assert_eq!(holder.state().problem, None);
 
         let mut restarted = RecentHolder::new(
@@ -879,7 +879,7 @@ mod tests {
             fakes.system.clone(),
         );
         restarted.handle(RecentIntent::Refresh);
-        assert_eq!(restarted.state().density, RecentDensity::TwoColumns);
+        assert_eq!(restarted.state().density, RecentDensity::ThreeColumns);
     }
 
     #[test]
@@ -994,7 +994,7 @@ mod tests {
             setup(vec![used("mail", 1), used("maps", 2), used("music", 30)]);
         holder.handle(RecentIntent::Refresh);
         holder.handle(RecentIntent::SetWindow(RecentWindow::ThreeDays));
-        holder.handle(RecentIntent::SetDensity(RecentDensity::TwoColumns));
+        holder.handle(RecentIntent::SetDensity(RecentDensity::ThreeColumns));
         holder.handle(RecentIntent::Remove(app_id("maps")));
         holder.handle(RecentIntent::EnterCloseMode);
         assert_eq!(packages(&holder), ["mail", "music"]);
@@ -1034,18 +1034,18 @@ mod tests {
         holder.handle(RecentIntent::Refresh);
         *fakes.storage.error.lock().unwrap() = Some(DataError::Failed(Problem::StorageFull));
 
-        holder.handle(RecentIntent::SetDensity(RecentDensity::TwoColumns));
+        holder.handle(RecentIntent::SetDensity(RecentDensity::ThreeColumns));
 
-        assert_eq!(holder.state().density, RecentDensity::ThreeColumns);
+        assert_eq!(holder.state().density, RecentDensity::TwoColumns);
         assert_eq!(holder.state().problem, Some(Problem::StorageFull));
-        assert_eq!(settings.get().recent_density, RecentDensity::ThreeColumns);
+        assert_eq!(settings.get().recent_density, RecentDensity::TwoColumns);
         assert_eq!(packages(&holder), ["mail"]);
     }
 
     #[test]
     fn choosing_the_density_already_shown_saves_nothing() {
         let (fakes, _, mut holder) = setup(vec![]);
-        holder.handle(RecentIntent::SetDensity(RecentDensity::ThreeColumns));
+        holder.handle(RecentIntent::SetDensity(RecentDensity::TwoColumns));
 
         assert!(fakes.storage.writes.lock().unwrap().is_empty());
     }

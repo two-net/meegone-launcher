@@ -161,11 +161,12 @@ final class RecentList extends LinearLayout {
     /** The label of the one card that went with the cards last read, or null (A11Y-08). */
     private String left;
     private int mode = NOTHING;
-    private int columns = 3;
+    /** Two columns of bigger cards until the first frame, as the default is (REC-05, ADR 0050). */
+    private int columns = 2;
     /** The columns as of the cards last read: the rows that cards leave from. */
-    private int columnsRead = 3;
+    private int columnsRead = 2;
     /** How many rows of cards one screen holds (REC-05). */
-    private int rows = 3;
+    private int rows = 2;
     /** How tall the page's content is, inside the safe area, in px; 0 until it is known. */
     private int viewport;
     private float ratio = PHONE_RATIO;
